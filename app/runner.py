@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import notify as notify_module
+from . import nvsmi
 from . import pathalias
 from . import power
 from .command import build_args, default_output_path, format_command_line
@@ -588,6 +589,11 @@ class JobRunner:
 
         env = os.environ.copy()
         env.update({str(key): str(value) for key, value in (self._env_provider() or {}).items()})
+        # tela 0.5.19 decodes nvidia-smi's output as UTF-8 while nvidia-smi
+        # prints in the ANSI code page; a non-ASCII GPU process path then makes
+        # the preflight abort with Win32 1113. The shim re-encodes it. Engines
+        # without the UTF-8 manifest get nothing, so their env is unchanged.
+        env.update(nvsmi.shim_env(engine))
 
         # The setting is read per job, so toggling it takes effect on the next
         # render. ``SetThreadExecutionState`` is thread scoped and this worker
@@ -755,7 +761,7 @@ class JobRunner:
             self._notify_terminal(job_id, "succeeded")
             return
 
-        error = diagnose(exit_code, "\n".join(tail))
+        error = diagnose(exit_code, "\n".join(tail), engine.get("version"))
         finished = self.store.finish(job_id, "failed", exit_code=exit_code, error=error)
         self._taskbar_error = True
         self.bus.publish(

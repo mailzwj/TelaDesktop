@@ -84,6 +84,65 @@ def test_disk_full() -> None:
     assert result["code"] == "JOB_DISK_FULL"
 
 
+def test_unicode_translation_failure_is_reported_as_a_path_problem() -> None:
+    # Win32 1113, surfaced verbatim by the engine when it enumerates an output
+    # directory holding a name the ANSI code page cannot represent.
+    result = diagnose(
+        1,
+        "tela: No mapping for the Unicode character exists in the target "
+        "multi-byte code page.",
+    )
+    assert result["code"] == "JOB_PATH_UNENCODABLE"
+    assert "文件名" in result["message"]
+    assert result["hint"]
+
+
+def test_unicode_rule_does_not_shadow_the_more_specific_rules() -> None:
+    # Same exit code, different failure: these must keep their own diagnosis.
+    assert diagnose(1, "ffmpeg not found")["code"] == "JOB_FFMPEG_MISSING"
+    assert diagnose(1, "PermissionError: [WinError 5] Access is denied")["code"] == "JOB_PERMISSION"
+    assert diagnose(1, "CUDA out of memory")["code"] == "JOB_OOM"
+    # A real ffprobe/ffmpeg failure is not a code-page problem.
+    assert diagnose(1, "tela: media: ffprobe failed (status 1)")["code"] == "JOB_FAILED"
+
+
+UNICODE_LOG = (
+    "model checkpoint=F:\\Workspace\\tela-models\\minimax_h3_hybrid_fl2va_ref2va_b25-49-int4.safetensors [tela]\n"
+    "tela: No mapping for the Unicode character exists in the target multi-byte code page."
+)
+
+
+def test_0519_codepage_defect_is_reported_against_the_engine() -> None:
+    # tela 0.5.19 ships <activeCodePage>UTF-8</activeCodePage> (upstream #260,
+    # fixed by #262) and its nvidia-smi preflight then fails on a Chinese
+    # Windows. Same 1113 text as the enumeration trap, different cause, so the
+    # version has to decide which diagnosis the user gets.
+    result = diagnose(1, UNICODE_LOG, "0.5.19")
+    assert result["code"] == "JOB_ENGINE_CODEPAGE"
+    assert "0.5.19" in result["message"]
+    assert "0.5.18" in result["hint"]
+    assert "260" in result["hint"]
+    # It must not send the user off to rename files for an engine bug.
+    assert "重命名" not in result["hint"]
+
+
+def test_codepage_rule_only_applies_to_affected_versions() -> None:
+    # 0.5.18 has no manifest, so the same text really is the output-directory
+    # enumeration trap and must keep the path diagnosis.
+    assert diagnose(1, UNICODE_LOG, "0.5.18")["code"] == "JOB_PATH_UNENCODABLE"
+    assert diagnose(1, UNICODE_LOG, None)["code"] == "JOB_PATH_UNENCODABLE"
+    # #262 reverts the manifest, so later builds are not affected.
+    assert diagnose(1, UNICODE_LOG, "0.5.20")["code"] == "JOB_PATH_UNENCODABLE"
+    assert diagnose(1, UNICODE_LOG, "0.6.0")["code"] == "JOB_PATH_UNENCODABLE"
+
+
+def test_codepage_rule_needs_the_unicode_marker() -> None:
+    # The version alone must not hijack unrelated failures on 0.5.19.
+    assert diagnose(1, "CUDA out of memory", "0.5.19")["code"] == "JOB_OOM"
+    assert diagnose(1, "ffmpeg not found", "0.5.19")["code"] == "JOB_FFMPEG_MISSING"
+    assert diagnose(130, UNICODE_LOG, "0.5.19")["code"] == "JOB_CANCELLED"
+
+
 def test_unknown_falls_back_with_exit_code() -> None:
     result = diagnose(9, "weird failure")
     assert result["code"] == "JOB_FAILED"

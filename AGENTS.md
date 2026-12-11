@@ -8,7 +8,7 @@
 4. `design.md` —— 架构、数据布局、引擎安装算法与 M0–M6 里程碑（约 112 KB，建议用 `grep` + 分段 `read`）。
 5. `features.md` —— 产品功能清单与 MVP 边界。
 
-当前仓库处于 **M0–M4 已交付**，版本 **`0.4.1`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
+当前仓库处于 **M0–M4 已交付**，版本 **`0.5.0`**。各里程碑的一行摘要见 §1，逐条交付记录与历史验证日志见 `docs/history.md`。**仍未在真实硬件上验证**：不支持硬件的启动阻断（本机只有 RTX 5090）；其 ① 阻断 / ② 支持范围解释 / 引擎安装拦截 / 显存预估降级均已有自动化测试覆盖。
 
 ---
 
@@ -17,7 +17,7 @@
 > 逐条交付记录、历史验证日志与每次构建的细节已归档到 `docs/history.md`。
 > 这里只保留「现在是怎样」和必须遵守的约束。
 
-- 应用版本：`0.4.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
+- 应用版本：`0.5.0`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION`/`APP_VERSION4` 必须一致）。
 - 已完成（M0–M4；逐条细节见 `docs/history.md`）：
   - **M0 外壳**：WebView2 桌面壳（失败降级到浏览器）、FastAPI 本地 API（会话 Cookie / Origin 白名单 / CSP / 单实例 / 日志 / SSE）、GPU 与 `tela doctor --json` 检测、设置与诊断包、PyInstaller onedir + NSIS 安装包。
   - **M1 建模与运行**：Spec 归一化与硬约束校验、`#/generate` 工作台（素材槽 / 六段式提示词 / 参数 / 校验 / 命令预览 / 草稿）、串行 JobRunner（子进程 + Job Object + 取消兜底）、`#/queue` 队列与失败诊断、`#/library` 作品库索引与一键复现。
@@ -25,11 +25,11 @@
   - **M3 下载中心**：清单驱动的模型下载（Range 续传 / 并发 2 / 暂停 / 镜像切换）、ComfyUI 目录只读复用、模型文件导入 / 删除（回收站）/ 移动 / 缓存清理。
   - **M4 模式与批量**：输出文件名模板（规则 29）、批量矩阵（seed × 步数 × 采样器 × 尺寸 × CFG，上限 50）、逐 job 失败策略、队列导入导出、配方库与 5 个内置示例、`#/presets` 页、按模式的空素材引导。
   - 仍未做：`tela serve` 控制台（`#/soon/serve`）、专业工具页（RefMod / 故事板 / 局部重绘，`#/soon/tools`）、模型离线 zip 导入。
-- 验证状态（最近一次，`0.4.1`）：`pytest` **625 passed**、`tsc --noEmit` 通过、`pnpm build` 通过（`index-DFv_vTQJ.js` 554.86 kB / `index-D1xmHgWc.css` 72.26 kB）；真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片。产物 FileVersion/ProductVersion 与 headless `/api/bootstrap`、`/api/health` 都是 `0.4.1`。沙箱里怎么跑见 §8。
-- 产物（最近一次打包：2026-12-11，**0.4.1**；`-SkipWeb`，未内置引擎；**含中文路径修复与「全部素材」筛选**，与 12-10 同名版本但内容不同）：
+- 验证状态（最近一次，`0.5.0`）：`pytest` **655 passed**、`tsc --noEmit` 通过、`pnpm build` 通过（`index-DFv_vTQJ.js` 554.86 kB / `index-D1xmHgWc.css` 72.26 kB）；真实引擎（tela 0.5.18）跑通中文素材 + 中文输出目录出片，并复现/修复了输出目录枚举导致的 Win32 1113（见 §9）；另用 0.5.19 复现并兜住了它的 `activeCodePage` 缺陷（`app/nvsmi.py`，见 §9）。产物 FileVersion/ProductVersion 与 headless `/api/bootstrap`、`/api/health` 都是 `0.5.0`。沙箱里怎么跑见 §8。
+- 产物（最近一次打包：2026-12-11 23:02，**0.5.0**；`-SkipWeb`，未内置引擎；**含中文路径修复、「全部素材」筛选与 0.5.19 的 nvidia-smi 兼容层**，与 0.4.1 内容相同、仅版本号不同）：
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（44.8 MB）。
-  - `dist\TelaDesktop-Setup-0.4.1.exe` —— NSIS 安装包（21.4 MB）。
-  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.4.1.exe` —— 工作区外的发布副本。
+  - `dist\TelaDesktop-Setup-0.5.0.exe` —— NSIS 安装包（21.4 MB）。
+  - `F:\TelaStudio-发布\TelaDesktop-Setup-0.5.0.exe` —— 工作区外的发布副本。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
@@ -63,6 +63,7 @@ app/                     Python 后端
   modelplan.py           清单计划：当前 spec 需要哪些模型、哪些还不在磁盘上（/api/validate 的 downloads）
   command.py             Spec → tela argv、命令预览与 .ps1/.bat 格式化
   pathalias.py           非 ASCII 素材 / 输出路径的 ASCII 别名工作区（ffprobe / ffmpeg 兼容）
+  nvsmi.py               引擎 0.5.19 编码缺陷的 nvidia-smi UTF-8 兼容层（见 §9）
   substitute.py          输出文件名占位符替换与文件名安全校验（. / 路径分隔符 / 保留设备名）
   batchplan.py           批量矩阵展开：seed × 步数 × 采样器 × 尺寸 × CFG 笛卡尔积（上限 50）
   queueio.py             队列导出 / 导入（schema 1，只带 title / mode / spec）
@@ -432,6 +433,25 @@ pnpm build
   - `aliases` 记录（`{root, output, destination, inputs}`）存在 `job.json` 里（`_public` 只在 `include_spec=True` 时返回）；`/api/command/export` 见到它就**改从 `job["spec"]` 重建 argv**，因为别名目录在任务结束后已经删了。导出的 `.ps1` / `.bat` **不做别名**，用中文路径的脚本在应用外直接跑 tela 仍会失败——这是引擎的限制，不要在文档里说成已解决。
   - 工作区根依次尝试 `data_root()/alias`、`%ProgramData%/TelaStudio/alias`、`%TEMP%/TelaStudio-alias`，只接受**自身路径也是 ASCII**且可写的那个。`%ProgramData%` 这一层是必要的：中文用户名的机器上冻结版装在 `%LOCALAPPDATA%\TelaStudio`、默认输出在 `C:\Users\<中文名>\tela-output`，应用自己的路径全是非 ASCII。都不可用时报错而不是退回原路径（退回只会得到那句看不懂的 ffprobe 失败）。
   - `default_output_path(spec, *, fallback_dir=…)` 的 `fallback_dir` 只为别名层服务：`output.dir` 为空时引擎自己起名，但别名层需要知道"成品最终该叫什么"才能把 `out.mp4` 移回去。
+- **Win32 1113（`No mapping for the Unicode character exists in the target multi-byte code page.`）是另一条独立的坑**，与上面的 ffprobe / ffmpeg 链路无关，别再混为一谈。
+  - 这句是 **`ERROR_NO_UNICODE_TRANSLATION` 的 `FormatMessage` 文本**，不是引擎字面量：`tela.exe` / `tela.dll` 里搜不到 `No mapping` / `NO_UNICODE` / `code page`，只有 `os: MultiByteToWideChar failed` 与 `tela: %s` 两条格式串。所以别指望在二进制里 grep 出触发点。
+  - 触发条件（tela 0.5.18 实测矩阵）：**目标输出文件已经存在**（引擎不覆盖，改为枚举输出目录自增成 `ok_00001.mp4`，枚举时把每个条目名按 ANSI 代码页转换）**且该目录里有一个名字转不了**。目标不存在时根本不枚举，所以不炸；不可映射的名字只在**子目录**里也不炸（不递归）；`TELA_OVERWRITE=1` 会跳过枚举，同样不炸。
+  - 判据是**「当前系统代码页能否表示」而不是「是不是 ASCII」**：CP936 上 `成片.mp4` 能映射（中文输出名本来就不该被别名层接走），而 emoji `U+1F98A`、`U+FFFD`、CJK 扩展 B `U+20000` 不能。**不要用 `is_ascii()` 判断这条**，会把正常的中文输出名误伤进别名层。
+  - `pathalias.ansi_representable()` 用 `WideCharToMultiByte(GetACP(), WC_NO_BEST_FIT_CHARS, …)` 看 `lpUsedDefaultChar` 是否被置位——这是唯一能区分「没有映射」与「映射成别的字符」的判据。`flags=0` 永远不报错（转不了就替换成 `?`），`WC_ERR_INVALID_CHARS` 则连纯 ASCII 都报 1004，两个都不能用。
+  - `pathalias.output_needs_isolation()` 只看「目录里有没有不可映射的名字」，**故意不看目标文件此刻是否存在**：任务可能在队列里等，期间别的任务写出同名文件，按「现在存在吗」判会留竞态。目录读不了时按「需要隔离」处理。
+  - `needed()` / `alias_output()` 都接上这条判据，所以**纯 ASCII 的 spec 也可能建工作区**（这是「ASCII 路径 argv 逐字节不变」这条不变量的唯一例外）。`_isolate_only()` 负责兜底：如果建工作区的唯一理由就是隔离、又没有可用 ASCII 工作区，就 warning 后退回直接渲染（只是恢复旧行为），而不是拒绝入队；素材或输出路径本身非 ASCII 时仍然照旧抛 `AliasError`。
+  - 诊断码是 `JOB_PATH_UNENCODABLE`，规则排在 `JOB_FFMPEG_MISSING` 之前、具体规则之后；有测试钉住它不遮蔽 `JOB_FFMPEG_MISSING` / `JOB_PERMISSION` / `JOB_OOM`，也不把普通的 `ffprobe failed (status 1)` 误判成路径问题。
+  - 旁证：`tela doctor --json --models <中文目录>` 报 `[json.exception.type_error.316] invalid UTF-8 byte at index 61: 0xCE`——同一个「把 ANSI 字节混进 UTF-8 管线」的毛病，只是这次在 JSON 序列化处先炸。
+  - 探针脚本在 `.tmp/unicode-probe/`（生成物，不入库）：`probe_final.py` 是完整触发矩阵，`verify_fix.py` 是修复前后的 A/B（阶段 A 复现 1113、阶段 B 走 `plan()` 后 `exit=0` 且成品移回）。**每条用例必须用自己全新的输出目录 + 从未用过的文件名**——共用目录会让「目标已存在 + 残留乱码名」污染结论（踩过，6 个假阳性）。
+- **引擎 0.5.19 的 Win32 1113 是另一条独立原因**，报错文本与上面完全相同，但**跟输出目录、模型、参数都无关**，别再归到 `JOB_PATH_UNENCODABLE`。
+  - 上游已确认：issue #260 / #284，PR #262 修复。0.5.19 的 `tela.exe` 里带 `<activeCodePage>UTF-8</activeCodePage>`（0.5.18 的二进制里**根本没有** `activeCodePage` 这个字符串），于是进程按 CP_UTF8 解码窄字符串。
+  - 触发点在 `h3_open_ex()` → `engine.cpp:481`，**CUDA 初始化之前**的显存预检：引擎跑 `nvidia-smi --query-gpu=…`、`--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory`、`pmon -c 1 -s m`，把 `process_name` 交给 `std::filesystem::path`。`nvidia-smi.exe` 没有 UTF-8 清单，中文系统上输出 GBK；0.5.19 当 UTF-8 解 → `ERROR_NO_UNICODE_TRANSLATION`（1113），0.4 秒内退出，`run.log` 只有两行（`model checkpoint=…` + `tela: No mapping…`），`progress.phase` 停在 `loading`。
+  - **因此它是「间歇性」的**：只有当某个占用 GPU 的进程路径含非 ASCII 字符时才炸（微信 / QQ / 中文用户名下的程序）。这就是为什么同一个 spec 有时成功、有时失败，而 0.5.18 的对照 job 用**同一个 `-o`** 能成功。
+  - 实测（`.tmp/unicode-probe/decisive_0519.py`、`control_0518.py`，用 MSVC 编译的假 `nvidia-smi.exe` 经 `PATH` 前置注入）：GBK 字节 → 0.5.19 `exit=1` / 1113、0.5.18 `exit=0`；同样字节改成 UTF-8 → 0.5.19 `exit=0`；纯 ASCII → 两者都 `exit=0`。调用日志显示崩溃发生在 `--query-compute-apps` 之后、`pmon` 之前。
+  - 修复在 `app/nvsmi.py`：给**带该清单的引擎**在渲染 `PATH` 最前面加一个 `nvidia-smi.cmd`（`cmd.exe` 走 PATHEXT，所以 `.cmd` 与真 `.exe` 等价），它调用真 `nvidia-smi` 后把 stdout 从 `GetACP()` 重编码成 UTF-8，stderr / 退出码透传。`runner._run_one` 里 `env.update(nvsmi.shim_env(engine))` 是唯一接入点。**只有 `exe_declares_utf8_manifest()` 为真的引擎才加**，0.5.18 及更早版本的环境逐字节不变（有测试钉住 `shim_env(...) == {}`）。
+  - 诊断码是 `JOB_ENGINE_CODEPAGE`，由 `diagnose(exit_code, log_tail, engine_version)` 的**版本判断**分流：只有 1113 文本 **且** 版本是 `_UTF8_MANIFEST_VERSIONS`（目前 `{(0,5,19)}`）才走它，否则仍落到 `JOB_PATH_UNENCODABLE`。所以 `runner` 必须把 `engine.get("version")` 传进 `diagnose`——漏传会让 0.5.19 的引擎缺陷被误报成「重命名你的文件」。
+  - 不要试图用环境变量或 flag 绕过预检：完整 `TELA_*` 里没有相关开关，`render --help` 也没有 `--no-preflight` 之类。应用侧只能「重编码 / 降级版本」，不能消除。
+  - 回滚路径已就绪：`state.json` 里 0.5.18 是 `backup`，`engine.rollback()` + `POST /api/engine/rollback` + 设置页「备份与回滚」都可用，提示文案直接指向它。
 - **下载中心（M3）已做**：清单驱动、整文件 Range 续传、2 文件并发、暂停 / 继续 / 取消、ETag / SHA256 校验与镜像切换都在。仍然**没有**：离线 zip 导入、每文件多连接分段下载、推荐包的手动「切换并下载」以外的体积差对比。清单里的 `sizeBytes` 是近似值，真实大小以 `Content-Length` 为准；`sha256` 为空时只校验大小，结果里记 `verified: "size"`，不要把它描述成「已校验完整性」。
 - 下载的 `.part` / `.part.json` 在 `data_root()/downloads`，**不能**放进模型根：扫描是递归的，半截文件会被当成模型列出来。续传只在同一 `/resolve/...` 尾巴下进行，repo / revision 变了就丢弃重下；服务器用 `200` 回应 `Range` 时必须清空重下，否则会拼出损坏文件。
 - 暂停 / 取消直接由 worker 线程在每次 read 后检查；dispatch 层（`_maybe_kill_unaware`）只在「该 worker 还没写过任何字节」时才用 `PyThreadState_SetAsyncExc` 强杀，写过的部分必须让 worker 自己收尾，否则重新续传可能拼在撕裂的 `.part` 上。

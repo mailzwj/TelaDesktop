@@ -211,6 +211,110 @@ def test_prune_only_drops_workspaces_of_unknown_jobs(tmp_path: Path) -> None:
     assert not dead.exists()
 
 
+# -- output-directory enumeration (Win32 1113) --------------------------
+# tela auto-increments a taken output name by *enumerating the directory* and
+# converting every entry to the ANSI code page. A sibling whose name the code
+# page cannot represent aborts the render before the first frame with
+# ``No mapping for the Unicode character exists in the target multi-byte code
+# page.`` (ERROR_NO_UNICODE_TRANSLATION). These tests pin the two conditions
+# that decide whether the alias layer has to step in.
+def test_ansi_representable_is_not_the_same_as_ascii() -> None:
+    assert pathalias.ansi_representable("out.mp4")
+    assert pathalias.ansi_representable("")
+    # Chinese maps in a CP936 locale and must keep the ASCII fast path off.
+    assert pathalias.ansi_representable("成片.mp4")
+    # These have no mapping in any of the code pages tela can run under.
+    assert not pathalias.ansi_representable("🦊.mp4")
+    assert not pathalias.ansi_representable("\ufffd\ufffd.mp4")
+    assert not pathalias.ansi_representable("\U00020000.mp4")
+
+
+def test_output_isolation_needs_both_a_taken_target_and_an_odd_sibling(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    destination = str(out / "ok.mp4")
+    # Nothing in the directory: a plain render is fine.
+    assert not pathalias.output_needs_isolation(destination)
+    assert not pathalias.output_needs_isolation(None)
+
+    # A mappable sibling is harmless even though the target is taken.
+    (out / "ok.mp4").write_bytes(b"old")
+    (out / "成片.mp4").write_bytes(b"old")
+    assert not pathalias.output_needs_isolation(destination)
+
+    # An unmappable name flips it, and stays flipped whether or not the target
+    # is currently taken (a queued job may race another writer).
+    (out / "🦊.mp4").write_bytes(b"old")
+    assert pathalias.output_needs_isolation(destination)
+    (out / "ok.mp4").unlink()
+    assert pathalias.output_needs_isolation(destination)
+
+
+def test_needed_diverts_an_all_ascii_spec_for_the_enumeration_trap(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "🦊.mp4").write_bytes(b"old")
+    spec = {"refs": [{"path": str(tmp_path / "in" / "a.png")}]}
+    destination = str(out / "ok.mp4")
+    assert not pathalias.needed(spec, None)
+    assert pathalias.needed(spec, destination)
+
+    # With a clean directory the ASCII spec keeps its no-op path.
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    assert not pathalias.needed(spec, str(clean / "ok.mp4"))
+
+
+def test_plan_isolates_an_ascii_destination_next_to_an_odd_sibling(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "ok.mp4").write_bytes(b"old")
+    (out / "🦊.mp4").write_bytes(b"old")
+    destination = str(out / "ok.mp4")
+    spec = {"refs": [{"path": str(_media(tmp_path / "in" / "a.png"))}]}
+
+    alias = pathalias.plan(
+        spec, job_id=JOB_ID, destination=destination, root=tmp_path / "alias"
+    )
+    assert alias is not None
+    assert alias.output is not None
+    # The render no longer touches the user's directory at all.
+    assert pathalias.is_ascii(alias.output)
+    assert Path(alias.output).parent == tmp_path / "alias" / JOB_ID
+    assert Path(alias.output).name == "out.mp4"
+
+    Path(alias.output).write_bytes(b"render")
+    moved, leftover = pathalias.finalize(alias.record)
+    assert leftover is None
+    assert moved == Path(destination)
+    assert Path(destination).read_bytes() == b"render"
+
+
+def test_plan_falls_back_to_a_direct_render_without_a_scratch_root(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "🦊.mp4").write_bytes(b"old")
+    destination = str(out / "ok.mp4")
+    spec = {"refs": [{"path": str(_media(tmp_path / "in" / "a.png"))}]}
+
+    # Nothing in this spec is unmappable, so losing the workspace must not turn
+    # a renderable job into a hard failure — it only restores the old behaviour.
+    assert pathalias.plan(spec, job_id=JOB_ID, destination=destination, root=None) is None
+
+    # A genuinely non-ASCII input still has to fail loudly.
+    cn = {"refs": [{"path": str(_media(tmp_path / "素材" / "a.png"))}]}
+    with pytest.raises(pathalias.AliasError):
+        pathalias.plan(cn, job_id=JOB_ID, destination=destination, root=None)
+
+
 # -- command helper ------------------------------------------------------
 def test_default_output_path_uses_the_fallback_directory() -> None:
     spec = {

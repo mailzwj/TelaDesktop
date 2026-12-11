@@ -196,6 +196,36 @@ def _wait_event(events: list[tuple[str, dict]], name: str, timeout: float = 10.0
     raise AssertionError(f"event {name} not published; got {[item[0] for item in events]}")
 
 
+def test_nvidia_smi_shim_is_added_to_the_render_env(
+    tmp_path: Path, fake_engine: Path, monkeypatch
+) -> None:
+    """A manifest engine must get the re-encoding shim on PATH.
+
+    tela 0.5.19 decodes nvidia-smi's output as UTF-8 while nvidia-smi prints in
+    the ANSI code page, so a non-ASCII GPU process path aborts the preflight with
+    Win32 1113. The runner prepends the shim; see app/nvsmi.py.
+    """
+    from app import nvsmi
+
+    monkeypatch.setattr(nvsmi, "shim_env", lambda engine: {"PATH": r"<shim>;C:\Windows"})
+
+    import subprocess as sp
+
+    captured: dict = {}
+    real_popen = sp.Popen
+
+    def spy(argv, **kwargs):
+        captured.setdefault("env", kwargs.get("env") or {})
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(sp, "Popen", spy)
+    runner, store, _events, _out = _runner(tmp_path, fake_engine)
+    job = runner.submit(_spec(tmp_path), title="ok", extra_args=["--name", "out.mp4"])
+    _wait(store, job["id"])
+
+    assert captured["env"]["PATH"] == r"<shim>;C:\Windows"
+
+
 def test_success_path(tmp_path: Path, fake_engine: Path) -> None:
     runner, store, events, out_dir = _runner(tmp_path, fake_engine)
     job = runner.submit(_spec(tmp_path), title="ok", extra_args=["--name", "out.mp4"])

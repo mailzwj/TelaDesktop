@@ -9,10 +9,21 @@ from __future__ import annotations
 
 from typing import Any
 
+from .util import version_key
+
 DETAIL_LIMIT = 4000
 
 # Exit codes that mean "someone stopped us", not "we broke".
 CANCELLED_CODES = {130, 143, 3221225786, -1073741510}
+
+# Win32 1113 (ERROR_NO_UNICODE_TRANSLATION) surfaces through the engine as the
+# plain FormatMessage text, so there is no engine-specific literal to match.
+_UNICODE_PATTERNS = (
+    "no mapping for the unicode character",
+    "error_no_unicode_translation",
+    "target multi-byte code page",
+    "target multibyte code page",
+)
 
 Rule = tuple[str, str, str, tuple[str, ...]]
 
@@ -92,6 +103,23 @@ RULES: tuple[Rule, ...] = (
         "升级 NVIDIA 驱动到支持 CUDA 12.8 及以上的版本后重试。",
         ("driver version is insufficient", "cuda driver version", "driver too old", "驱动版本"),
     ),
+    # Win32 1113 (``ERROR_NO_UNICODE_TRANSLATION``). The engine formats this
+    # from a failed ``MultiByteToWideChar`` / ``WideCharToMultiByte``, which it
+    # only does while enumerating the output directory to auto-increment a
+    # target that is already taken — so the real cause is a *sibling file name*
+    # the ANSI code page cannot represent, not the render itself. Keep this
+    # ahead of the generic rules: the engine's text says nothing about paths.
+    #
+    # Engine 0.5.19 raises the same 1113 from a different place (the nvidia-smi
+    # preflight); ``diagnose()`` splits that case out before reaching this rule.
+    _rule(
+        "JOB_PATH_UNENCODABLE",
+        "输出目录里有引擎无法转换的文件名",
+        "这个目录里存在当前系统代码页无法表示的文件名（表情符号、特殊符号等）。"
+        "把输出目录换成一个干净的空目录，或重命名 / 移走那个文件后重试；"
+        "也可以直接改输出文件名，让目标文件不与已有文件重名。",
+        _UNICODE_PATTERNS,
+    ),
     _rule(
         "JOB_FFMPEG_MISSING",
         "找不到 ffmpeg / ffprobe",
@@ -130,8 +158,19 @@ def _tail(text: str) -> str:
     return raw[-DETAIL_LIMIT:]
 
 
-def diagnose(exit_code: int | None, log_tail: str) -> dict[str, Any]:
-    """Return ``{code, message, detail, hint}`` for one finished process."""
+def diagnose(
+    exit_code: int | None,
+    log_tail: str,
+    engine_version: str | None = None,
+) -> dict[str, Any]:
+    """Return ``{code, message, detail, hint}`` for one finished process.
+
+    ``engine_version`` lets a rule distinguish failures whose cause is the engine
+    build itself from failures caused by the user's files. Only the 1113 case
+    needs it: tela 0.5.19 added an ``activeCodePage=UTF-8`` manifest that breaks
+    its own ``nvidia-smi`` preflight, which is a completely different bug from
+    the output-directory enumeration trap of 0.5.18 (see ``app/nvsmi.py``).
+    """
     code_int = -1 if exit_code is None else int(exit_code)
     detail = _tail(log_tail)
 
@@ -144,6 +183,22 @@ def diagnose(exit_code: int | None, log_tail: str) -> dict[str, Any]:
         }
 
     lowered = str(log_tail or "").lower()
+    if any(pattern in lowered for pattern in _UNICODE_PATTERNS):
+        if _has_utf8_manifest(engine_version):
+            return {
+                "code": "JOB_ENGINE_CODEPAGE",
+                "message": f"引擎 {engine_version} 在中文系统上存在编码缺陷",
+                "detail": detail,
+                "hint": (
+                    "这是 tela 0.5.19 的已知上游缺陷（issue #260 / #284，PR #262 修复），"
+                    "与你的模型、输出目录和参数无关：该版本让进程按 UTF-8 解码，"
+                    "而 nvidia-smi 在中文系统上输出 GBK，启动时的显存预检因此崩溃。"
+                    "在「设置 → 引擎」回滚到 0.5.18，或升级到 0.5.20 及以后。"
+                    "本应用会自动为受影响的版本加一层 nvidia-smi 兼容层；"
+                    "如果仍然出现，说明兼容层未能生效，请回滚引擎。"
+                ),
+            }
+
     for code, message, hint, patterns in RULES:
         if any(pattern in lowered for pattern in patterns):
             return {"code": code, "message": message, "detail": detail, "hint": hint}
@@ -154,6 +209,17 @@ def diagnose(exit_code: int | None, log_tail: str) -> dict[str, Any]:
         "detail": detail,
         "hint": "展开原始日志查看最后几行；常见原因是显存、模型路径或参数不匹配。",
     }
+
+
+# 0.5.19 is the first release that ships ``<activeCodePage>UTF-8</activeCodePage>``;
+# #262 removes it again, so 0.5.20+ is not affected.
+_UTF8_MANIFEST_VERSIONS = {(0, 5, 19)}
+
+
+def _has_utf8_manifest(engine_version: str | None) -> bool:
+    if not engine_version:
+        return False
+    return version_key(str(engine_version)) in _UTF8_MANIFEST_VERSIONS
 
 
 def engine_missing() -> dict[str, Any]:

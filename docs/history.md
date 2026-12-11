@@ -1,6 +1,6 @@
 # 历史归档 · 交付与验证记录
 
-> 本文件是 `AGENTS.md` §1「当前状态」的完整归档。§1 是 **0.4.1** 的增量，
+> 本文件是 `AGENTS.md` §1「当前状态」的完整归档。§1 是 **0.5.0** 的增量，
 > §2 是 **2026-12-10（应用 `0.4.0`）** 的完整快照（原文照录，未做删改）。
 > AGENTS.md 只回答「现在是怎样」；这里回答「怎么变成现在这样」——逐条记录每次交付、
 > 验证与踩过的坑。**原文照录，未做删改**，仅供追溯，不要把它当作当前状态的依据；
@@ -92,6 +92,167 @@
 - 文档：`docs/usage.md`（已知限制新增中文路径条目，写明导出的 `.ps1` / `.bat` 不做别名）、`docs/api.md`
   （任务详情 `aliases` 字段、`JOB_ALIAS_FAILED` 错误码、入队语义补一段）、`AGENTS.md`（§1 验证状态、§3 目录地图、
   §9 新增「中文路径只在 ffprobe / ffmpeg 那一段坏」）。
+
+---
+
+## 1.2 0.4.1（2026-12-11）· Win32 1113「No mapping for the Unicode character」
+
+> 用户报的第三个中文相关故障，与 1.1 的 ffprobe / ffmpeg 那条链路**是两回事**。未改版本号（仍是 `0.4.1`）。
+
+- **现象**：运行视频生成直接失败，日志只有一行
+  `tela: No mapping for the Unicode character exists in the target multi-byte code page.`
+  这句是 Win32 错误码 **1113 `ERROR_NO_UNICODE_TRANSLATION`** 的 `FormatMessage` 文本，不是引擎自己的字面量
+  ——`tela.exe` / `tela.dll` 里搜不到 `No mapping` / `NO_UNICODE` / `code page` 任何一个字符串（只有
+  `os: MultiByteToWideChar failed` 与 `tela: %s` 两条格式串），所以它是运行时由系统注入的。
+- **定位过程**（脚本都在 `.tmp/unicode-probe/`，生成物不入库）：
+  - `probe_win32.py` 先把 Win32 语义钉死：`WideCharToMultiByte(flags=0)` **永远不会**返回 1113（它把转不了的
+    字符替换成 `?`），带 `WC_ERR_INVALID_CHARS` 时连纯 ASCII 都报 1004。所以引擎用的只能是
+    `MultiByteToWideChar` + `MB_ERR_INVALID_CHARS`（严格、失败即报错）。
+  - `probe_content.py` 排除提示词**内容**：ascii / 中文 UTF-8 / 中文 GBK / 含 `U+FFFD` 的 UTF-8 / 非法 cp936 /
+    UTF-16LE BOM 六种文件全部 `exit=0`。
+  - `probe_1113.py`（15 条通道的 emoji 矩阵）、`probe_channels.py`、`probe_files.py`、`probe_dir.py`、
+    `probe_scan.py` 逐条排除 argv 与文件通道：`--name`、`TELA_OUTPUT_NAME`、`--audio`、`--lora`、
+    `--text-encoder`、`--dwd-adapter`、`--image-vae`、`--capture-hessians`、`--spill-dir`、`--shots`、`--preset`、
+    `--prompt @…`、`cwd`、`TELA_CACHE`、`TELA_OUTPUT_DIR`、`--models` 全部不会触发 1113。
+  - **中途踩过一次自己的坑**：`probe_cn_paths.py` 一度报告 6 条通道命中 1113，其实是假阳性——那些用例共用
+    同一个输出目录，里面攒了 `ok.mp4`（目标已存在）加两个乱码文件名，把结论带偏了。教训写进脚本注释：
+    **每个用例必须用自己全新的输出目录 + 从未用过的文件名**。
+  - `probe_ab.py` 的 A/B 把真正的变量隔离出来，`probe_final.py` 补齐剩余格子，最终矩阵是：
+    | 目标文件 | 目录里的名字 | 结果 |
+    | --- | --- | --- |
+    | 不存在 | 任意 | 通过（根本不枚举） |
+    | 已存在 | 全部可映射 | 通过 |
+    | 已存在 | 有一个不可映射 | **1113** |
+    | 已存在 | 不可映射的名字在**子目录**里 | 通过（不递归） |
+    | 已存在 | 不可映射 + `TELA_OVERWRITE=1` | 通过（跳过枚举） |
+  - 结论：**tela 在目标文件已被占用时不覆盖，而是枚举输出目录去自增文件名（`ok.mp4` → `ok_00001.mp4`），
+    枚举过程中把每个条目名转成 ANSI，遇到转不了的就整次渲染中止**。
+  - `probe_rule.py` 再确认「可映射 ≠ ASCII」：在 CP936 上 `成片.mp4` **能**映射（所以中文输出名本来就不该被
+    别名层接走），而 emoji `U+1F98A`、`U+FFFD`、CJK 扩展 B `U+20000` **不能**。
+  - 旁证：`tela doctor --json --models <中文目录>` 报
+    `[json.exception.type_error.316] invalid UTF-8 byte at index 61: 0xCE`——同一个「把 ANSI 字节混进 UTF-8
+    管线」的毛病，只是这次在 JSON 序列化处先炸了。
+- **修复**（`app/pathalias.py`）：
+  - 新增 `ansi_representable(text)`：`WideCharToMultiByte(GetACP(), WC_NO_BEST_FIT_CHARS, …)` 看
+    `lpUsedDefaultChar` 是否被置位。这是唯一能区分「代码页没有这个字符」与「代码页映射成了别的字符」的判据，
+    纯 ASCII 直接短路（带缓存）。**不能用 `is_ascii()` 顶替**——那会把本该走快路径的中文输出名也拽进别名层。
+  - 新增 `output_needs_isolation(destination)`：目标目录里只要有一个条目的名字不可映射就返回真。
+    判据**故意不看「目标文件此刻是否存在」**：任务可能在队列里等，期间别的任务把同名文件写出来，
+    按「现在存在吗」判会留下竞态。目录读不了时按「需要隔离」处理（宁可多绕一次，也不要把可能炸的
+    目录交给引擎）。
+  - `needed()` 与 `alias_output()` 都接上这条判据：即使是纯 ASCII 的 spec + 纯 ASCII 的输出名，只要
+    `output_needs_isolation()` 为真，`-o` 就改指 `<工作区>/out.<ext>`，`finalize()` 事后把成品移回用户
+    指定的真实路径（`os.replace`，跨卷退回复制）。
+  - 新增 `_isolate_only()` 兜底：如果建工作区**唯一**的理由就是这条隔离（spec 里所有路径本来都是 ASCII），
+    而没有可用的 ASCII 工作区，就记一条 warning 后**退回直接渲染**，而不是拒绝入队——那种情况下直接渲染
+    只是恢复旧行为，只有目标文件名恰好已被占用时才会复现 1113。素材或输出路径本身非 ASCII 时仍然照旧
+    抛 `AliasError`（`JOB_ALIAS_FAILED`），因为那条链路是真的跑不通。
+- **诊断**（`app/diagnose.py`）：新增 `JOB_PATH_UNENCODABLE`（「输出目录里有引擎无法转换的文件名」），
+  匹配 `no mapping for the unicode character` / `error_no_unicode_translation` / `target multi-byte code page`，
+  提示让用户换干净目录或重命名那个文件。**位置刻意排在 `JOB_FFMPEG_MISSING` 之前、具体规则之后**，
+  并有测试钉住它不会遮蔽 `JOB_FFMPEG_MISSING` / `JOB_PERMISSION` / `JOB_OOM`，也不会把普通的
+  `ffprobe failed (status 1)` 误判成路径问题。
+- **测试**：`tests/test_pathalias.py` 新增 5 条（`ansi_representable` 与 `is_ascii` 的区别、隔离判据的两个
+  条件、`needed()` 对纯 ASCII spec 的改判、`plan()` 把 ASCII 输出名也隔离并成功移回、无工作区时退回直接渲染
+  且非 ASCII 素材仍抛错）；`tests/test_diagnose.py` 新增 2 条（1113 映射 + 不遮蔽其他规则）。总数
+  **636 passed**（原 625 + 11）。
+- **真实引擎验证**（tela 0.5.18 / `F:\Workspace\tela-models`，脚本 `.tmp/unicode-probe/verify_fix.py`）：
+  同一个目录、同一个目标名 `ok.mp4`（预先占用）+ 一个 `🦊.mp4`：
+  - 阶段 A（原始路径直连）：`exit=1`，**1113 复现**；
+  - 阶段 B（同一个 `destination` 交给 `pathalias.plan()`）：`-o` 被改到
+    `…\fix-lab\alias\probe-fix-0001\out.mp4`，`exit=0`、无 1113，`finalize()` 把 13776 字节的成品移回
+    `…\fix-lab\out\ok.mp4`，工作区清理干净。
+- 文档：`docs/usage.md`（已知限制新增「输出目录里不要留引擎无法转换的文件名」，写明判据是代码页可映射性
+  而非 ASCII、应用已自动兜住、以及这条只作用于输出目录）、`AGENTS.md`（§1 验证状态与计数、§9 补一条 1113
+  的完整结论）。
+
+---
+
+## 1.3 0.4.1（2026-12-11）· 引擎 0.5.19 的 `activeCodePage` 缺陷（同一个 1113，另一条原因）
+
+> 用户把引擎更新到 0.5.19 后，**同一句** 1113 又出现了。但这次跟 1.2 那条**毫无关系**：输出目录干净、
+> 模型名全 ASCII、参数没变，而 0.5.18 用**同一个 `-o`** 能出片。未改版本号（仍是 `0.4.1`）。
+
+- **上游结论**（用户提供，已被本仓库的探针独立验证）：issue **#260 / #284**，修复在 PR **#262**。
+  0.5.19 给 `tela.exe` 加了 `<activeCodePage>UTF-8</activeCodePage>` 清单，进程从此按 CP_UTF8 解码窄字符串；
+  0.5.18 的二进制里**根本没有 `activeCodePage` 这个字符串**，所以两者对同一段字节的解释不同。
+- **触发链路**：`h3_open_ex()` → `engine.cpp:481`，在 **CUDA 初始化之前**跑一次显存预检，依次调用
+  `nvidia-smi --query-gpu=…`、`--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory`、
+  `pmon -c 1 -s m`，并把 `process_name` 直接交给 `std::filesystem::path`。`nvidia-smi.exe` 没有 UTF-8 清单，
+  在中文系统（ACP=936）上输出 **GBK**；0.5.19 把 GBK 字节当 UTF-8 解 → `MultiByteToWideChar` 失败 →
+  1113，进程 **0.4 秒内**退出，`run.log` 只有两行（`model checkpoint=…` + `tela: No mapping…`），
+  `progress.phase` 停在 `loading`，`outputPath` 为 `null`。
+- **为什么「时好时坏」**：只有当**此刻占用 GPU 的某个进程**路径含非 ASCII 字符时才会触发（微信 / QQ /
+  中文用户名下的程序）。这解释了为什么同一个 spec 有时成功、有时失败，也解释了为什么 0.5.18 的对照 job
+  用同一个 `-o` 能成功（206 s / peak 19776 MiB）。
+- **实测矩阵**（`.tmp/unicode-probe/`，生成物不入库）：
+  - `decisive_0519.py`：用 MSVC 编译的假 `nvidia-smi.exe` 经 `PATH` 前置注入，`NVSHIM_MODE=gbk` →
+    **exit=1 / 1113**，`NVSHIM_MODE=utf8` → exit=0，`NVSHIM_MODE=ascii` → exit=0。调用日志显示崩溃发生在
+    `--query-compute-apps` 之后、`pmon` 之前。
+  - `control_0518.py`：同一个 GBK 假 exe 喂给 **0.5.18** → **exit=0 / 无 1113 / 成品存在**。
+  - `verify_shim_0519.py`：A（GBK + 无兼容层）→ exit=1 / 1113 / 无成品；B（GBK + 重编码兼容层）→
+    **exit=0 / 无 1113 / 有成品**；C（ASCII + 无兼容层）→ exit=0。
+  - `verify_module_shim.py`：跑**真正要发布的模块**，`manifest detected = True`、`needs_shim = True`、
+    `needs_shim(0.5.18) = False`、`shim_env(0.5.18) = {}`，渲染 exit=0。
+  - `verify_production.py`：不放假 exe，让兼容层去调**真的** `C:\Windows\System32\nvidia-smi.exe`——
+    输出 550 字节、与直调逐字节相同、可解成 UTF-8、退出码一致，渲染 exit=0 且出片。
+- **修复**（新增 `app/nvsmi.py`）：
+  - `exe_declares_utf8_manifest(exe)`：在 exe 里有限字节扫描 `activeCodePage` 与 `UTF-8` 是否在 400 字节内
+    共现（带缓存），只有**带该清单**的引擎才需要兼容层。**刻意做成白名单 `{(0,5,19)}` 之外的第二个判据**，
+    因为 PR #262 会把清单再删掉，用 `>= 0.5.19` 会在 0.5.20 上误伤。
+  - `ensure_shim(engine)`：在 ASCII 且可写的位置（`data_root()/nvsmi-shim`，退化到
+    `%TEMP%\TelaStudio-nvsmi`）写一个 `nvidia-smi.cmd` + `_shim.ps1` + `shim.json`。`.cmd` 之所以够用，
+    是因为引擎走的是 `_popen` → `cmd.exe`，**PATHEXT 会找到 `.cmd`**，与真 `.exe` 等价；相反，把假
+    `nvidia-smi.exe` 放在 `tela.exe` 旁边**没用**（实测 0 次调用），因为 `cmd.exe` 只搜 cwd 与 `PATH`。
+  - 脚本内容：调真 `nvidia-smi`，读子进程的**原始 `BaseStream`**（不能走 `StandardOutput` 的文本包装，
+    否则 PowerShell 会先按自己的编码猜一遍），再用 `GetEncoding(<ACP>)` 解、`UTF8.GetBytes` 编码写出，
+    stderr 与 `exit $proc.ExitCode` 原样透传。
+  - `shim_env(engine)`：返回 `{"PATH": <shim 目录> + os.pathsep + PATH}`，其他情况返回 `{}`。
+    `runner._run_one` 里 `env.update(nvsmi.shim_env(engine))` 是唯一接入点，**0.5.18 及更早版本的 argv 与
+    环境逐字节不变**。
+- **诊断**（`app/diagnose.py`）：新增 `JOB_ENGINE_CODEPAGE`。1113 文本命中后**先看版本**：版本在
+  `_UTF8_MANIFEST_VERSIONS = {(0, 5, 19)}` 才判成引擎缺陷，否则仍落到 `JOB_PATH_UNENCODABLE`。
+  为此 `diagnose()` 多了一个 `engine_version` 参数，`runner` 必须把 `engine.get("version")` 传进去——
+  漏传会把 0.5.19 的引擎缺陷误报成「请重命名你的文件」（测试专门钉住这条）。
+- **测试**：新增 `tests/test_nvsmi.py` 15 条（清单检测 / `needs_shim` / `shim_env` 对 0.5.18 返回 `{}` /
+  幂等写入 + CRLF + 纯 ASCII 断言 / PATH 前置顺序 / 缺 nvidia-smi 与不可写根时静默退化 / 脚本关键片段）；
+  `tests/test_diagnose.py` 新增 3 条（0.5.19 判成引擎缺陷且提示不提「重命名」、只有受影响版本走这条、
+  非 1113 的失败在 0.5.19 上不受影响）；`tests/test_runner.py` 新增 1 条（渲染环境确实带上了兼容层 PATH，
+  并用**改坏 → 测试必须失败 → 改回**的方式验证过它真的守着接线）。总数 **655 passed**（原 636 + 19）。
+- 文档：`docs/usage.md`（已知限制新增 0.5.19 一节，写明两条 1113 的区别、为什么间歇、应用已自动兜住、
+  以及「设置 → 引擎 → 备份与回滚」一键回滚到 0.5.18）、`AGENTS.md`（§1 计数、§3 目录地图加 `nvsmi.py`、
+  §9 补一条完整的 0.5.19 结论）。
+
+---
+
+## 1.4 0.5.0（2026-12-11）· 版本号 0.4.1 → 0.5.0 重打
+
+- **起因**：应用侧已包含两条 1113 的兜底（`pathalias` 的输出目录隔离、`nvsmi` 的 nvidia-smi 兼容层），
+  但对外版本号仍是 `0.4.1`，与 12-10 的同名产物无法区分。按 §5.1 把版本提到 `0.5.0` 并重打。
+- **改动**（四处必须一致，全部同步）：
+  - `app/__init__.py`：`__version__ = "0.5.0"`。
+  - `web/package.json`：`"version": "0.5.0"`。
+  - `build.ps1`：`[string]$Version = "0.5.0"`。
+  - `installer/installer.nsi`：`APP_VERSION "0.5.0"` / `APP_VERSION4 "0.5.0.0"`，顶部用法注释同步。
+- **踩坑：`edit` 工具把两个文件的 BOM 去掉了**。改完立刻按 §5.5 复查前三个字节，
+  `installer\installer.nsi` 变成 `3B 20 54`、`build.ps1` 变成 `23 20 E6`，都不是 `EF BB BF`。
+  `build.ps1` 用 `[System.IO.File]::WriteAllBytes` 补回；`installer\` 目录同样拒绝 pwsh 写入
+  （`UnauthorizedAccessException`），只能让 `edit` 在首行前面插入一个 U+FEFF 字符。两个文件最终都是 `EF BB BF`。
+- **验证**：
+  - `pytest` **655 passed**（无测试断言版本字符串，改版号不影响用例）。
+  - 前端不把版本打进 bundle（`vite.config.ts` 没有 define，`web/dist` 里搜不到 `0.4.1`），
+    版本由 `/api/bootstrap`、`/api/health` 运行时给出，所以 `-SkipWeb` 复用 `web/dist` 是安全的。
+  - `dist\TelaDesktop\TelaDesktop.exe` 的 `FileVersion` / `ProductVersion` 都是 `0.5.0`；
+    冻结包内 `app/__init__` 的常量是 `'0.5.0'`。
+  - headless 冒烟（`--smoke-test`，源码模式，`TELA_DATA_DIR` 指向可写目录）：
+    `/api/health` → `"version": "0.5.0"`，RTX 5090 / 驱动 621.47 / readiness `ok`。
+    冻结版的 `--smoke-test` 在 windowed 下不打印、`--smoke-out` 也没落盘（无控制台），改用源码模式取输出。
+  - 冻结包里 `app.nvsmi` 仍在（1675 个模块），常量含 `activeCodePage` / `nvidia-smi.cmd` / `TELA_NVSMI_REAL`，
+    即兼容层确实被打进了 0.5.0。
+- **产物**（2026-12-11 23:02，`-SkipWeb`，未内置引擎）：
+  `dist\TelaDesktop\TelaDesktop.exe`（44.8 MB）、`dist\TelaDesktop-Setup-0.5.0.exe`（21.4 MB，22,459,921 字节）、
+  `F:\TelaStudio-发布\TelaDesktop-Setup-0.5.0.exe`。内容与 0.4.1 相同，仅版本资源不同。
+- 文档：`AGENTS.md` §1（版本、验证状态、产物三处）、`docs/history.md` 本条目。
 
 ---
 

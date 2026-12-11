@@ -10,14 +10,33 @@ on the way out. Any character outside ASCII is therefore lost::
     tela: media: ffprobe failed (status 1)
     tela: ffmpeg: WriteFile failed (win32 error 109)
 
-``plan()`` closes that gap without touching the engine: media inputs are
+A second, less obvious instance of the same bug lives in the output directory.
+When the requested ``-o`` target already exists the engine does not overwrite
+it: it *enumerates the directory* to pick ``name_00001.mp4``, and converts every
+entry name to the ANSI code page while doing so. One name the code page cannot
+represent aborts the whole render before any frame is drawn::
+
+    tela: No mapping for the Unicode character exists in the target
+          multi-byte code page.
+
+Which names are "unrepresentable" is code-page dependent and *not* the same as
+"non-ASCII": on a CP936 machine Chinese maps fine, while an emoji, ``U+FFFD``
+or a rare CJK extension-B character does not. Measured against tela 0.5.18::
+
+    target missing                     -> no failure (no enumeration happens)
+    target exists, all names mappable  -> no failure
+    target exists, one name unmappable -> 1113 / ERROR_NO_UNICODE_TRANSLATION
+
+``plan()`` closes both gaps without touching the engine: media inputs are
 hard-linked (same volume, free) or copied into a per-job workspace whose
 absolute path is pure ASCII, the render is pointed at an ASCII ``-o`` target,
 and ``finalize()`` moves the finished file to the name and directory the user
 actually asked for.
 
 ASCII paths never build a workspace, so the common case keeps the exact argv it
-always had.
+always had. The one exception is the enumeration trap above: an ASCII target can
+still need isolation when its directory holds an unmappable sibling name, which
+``output_needs_isolation()`` detects up front.
 """
 
 from __future__ import annotations
@@ -50,6 +69,95 @@ def is_ascii(text: str) -> bool:
     return all(ord(char) < 128 for char in str(text))
 
 
+# ``WideCharToMultiByte`` substitutes ``?`` unless asked to fail, and only
+# reports the offending character through ``lpUsedDefaultChar`` when
+# ``WC_NO_BEST_FIT_CHARS`` is set. That combination is what distinguishes "the
+# code page has no mapping" from "the code page maps it to something else".
+_WC_NO_BEST_FIT_CHARS = 0x00000400
+_ansi_cache: dict[str, bool] = {}
+_ansi_probe: Callable[[str], bool] | None = None
+
+
+def _ansi_probe_win32(text: str) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    code_page = int(kernel32.GetACP())
+    size = kernel32.WideCharToMultiByte(
+        code_page, _WC_NO_BEST_FIT_CHARS, text, -1, None, 0, None, None
+    )
+    if not size:
+        return False
+    buffer = ctypes.create_string_buffer(size)
+    substituted = wintypes.BOOL(False)
+    written = kernel32.WideCharToMultiByte(
+        code_page,
+        _WC_NO_BEST_FIT_CHARS,
+        text,
+        -1,
+        buffer,
+        size,
+        None,
+        ctypes.byref(substituted),
+    )
+    return bool(written) and not substituted.value
+
+
+def ansi_representable(text: str) -> bool:
+    """True when the active ANSI code page can represent every character.
+
+    This is deliberately *not* ``is_ascii()``. On a CP936 machine ``成片.mp4``
+    maps fine (and must keep the fast path), while ``🦊.mp4`` and ``U+20000`` do
+    not — those are the names that make the engine abort with 1113.
+    """
+    global _ansi_probe
+    value = str(text)
+    cached = _ansi_cache.get(value)
+    if cached is not None:
+        return cached
+    if is_ascii(value):
+        result = True
+    else:
+        if _ansi_probe is None:
+            import sys
+
+            _ansi_probe = _ansi_probe_win32 if sys.platform == "win32" else (lambda _t: False)
+        try:
+            result = bool(_ansi_probe(value))
+        except Exception:  # pragma: no cover - ctypes is available on Windows
+            result = False
+    # The key set is "file names we have looked at", which is unbounded over a
+    # long session; drop it wholesale rather than grow forever.
+    if len(_ansi_cache) > 4096:
+        _ansi_cache.clear()
+    _ansi_cache[value] = result
+    return result
+
+
+def output_needs_isolation(destination: str | None) -> bool:
+    """True when the destination directory is unsafe for a direct render.
+
+    The engine only enumerates the output directory when the requested target
+    is *already taken* — that is the auto-increment path that converts sibling
+    names to ANSI (probed: a missing target never triggers it). We still test
+    the whole directory rather than just the target, because a job can sit in
+    the queue while an earlier one writes the very same filename; checking
+    "target exists *now*" would leave that race wide open.
+    """
+    if not destination:
+        return False
+    try:
+        parent = Path(destination).parent
+        if not parent.is_dir():
+            return False
+        return any(not ansi_representable(entry.name) for entry in parent.iterdir())
+    except OSError:
+        # Unreadable directory: assume the worst rather than hand the engine a
+        # listing it might choke on.
+        return True
+
+
 def engine_paths(spec: dict[str, Any]) -> list[str]:
     """Every spec path that reaches ffprobe / ffmpeg (or the encoder's output)."""
     paths: list[str] = []
@@ -70,6 +178,10 @@ def engine_paths(spec: dict[str, Any]) -> list[str]:
 
 def needed(spec: dict[str, Any], destination: str | None) -> bool:
     if destination and not is_ascii(destination):
+        return True
+    # An all-ASCII spec still has to be diverted when the target name is taken
+    # and a sibling name would break the engine's directory enumeration.
+    if output_needs_isolation(destination):
         return True
     return any(not is_ascii(item) for item in engine_paths(spec))
 
@@ -178,7 +290,12 @@ class AliasPlan:
     def alias_output(self, destination: str | None) -> str | None:
         if not destination:
             return None
-        if is_ascii(destination):
+        # An ASCII destination normally keeps the fast path, but when its name
+        # is already taken next to an unmappable sibling the engine would
+        # enumerate that directory and abort with 1113. Rendering into the
+        # workspace sidesteps the enumeration entirely; ``finalize`` still
+        # moves the result onto the user's real path afterwards.
+        if is_ascii(destination) and not output_needs_isolation(destination):
             return destination
         suffix = Path(destination).suffix
         if not is_ascii(suffix) or len(suffix) > _MAX_SUFFIX:
@@ -206,6 +323,19 @@ def _discard(workspace: Path) -> None:
         pass
 
 
+def _isolate_only(spec: dict[str, Any], destination: str | None) -> bool:
+    """True when the only reason to build a workspace is output isolation.
+
+    Every path in the spec is already ASCII, so falling back to a direct render
+    merely restores the old behaviour instead of handing the engine a path it
+    cannot read. That is *not* true for a non-ASCII input or destination, which
+    has to fail loudly rather than silently produce the cryptic ffprobe error.
+    """
+    if destination and not is_ascii(destination):
+        return False
+    return all(is_ascii(item) for item in engine_paths(spec))
+
+
 def plan(
     spec: dict[str, Any],
     *,
@@ -217,6 +347,17 @@ def plan(
     if not needed(spec, destination):
         return None
     if root is None:
+        if _isolate_only(spec, destination):
+            # Nothing here is unmappable; only a sibling name in the output
+            # directory is. Without a scratch root we cannot dodge the
+            # enumeration, but the render still succeeds unless that target is
+            # already taken — better than refusing a job that used to work.
+            log.warning(
+                "no ASCII scratch root available; rendering straight to %s "
+                "and hoping its name is not taken",
+                destination,
+            )
+            return None
         raise AliasError(
             "找不到可写的纯 ASCII 临时目录，中文素材路径无法兼容。"
             "请把数据目录或设置里的输出目录改到纯英文路径后重试。"

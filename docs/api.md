@@ -106,6 +106,8 @@ Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这�
 | `PRESET_NOT_FOUND` | 404 | 配方不存在 |
 | `PRESET_BUILTIN_READONLY` | 409 | 试图写入或删除 `example:` 开头的内置示例 |
 | `JOB_ALIAS_FAILED` | 400 | 非 ASCII 素材 / 输出路径无法映射到 ASCII 别名：素材不存在、或找不到可写的纯 ASCII 临时目录（见 §6） |
+| `JOB_PATH_UNENCODABLE` | — | 引擎侧的**诊断码**（不是 HTTP 错误码）：输出目录里存在当前 ANSI 代码页无法表示的文件名，引擎在自增输出名时中止（Win32 1113）。出现在任务详情 `error.code`，应用已自动隔离该目录 |
+| `JOB_ENGINE_CODEPAGE` | — | 引擎侧的**诊断码**：同样是 Win32 1113，但原因是 0.5.19 的 `activeCodePage=UTF-8` 清单把 `nvidia-smi` 的 GBK 输出当 UTF-8 解码，启动预检就崩。只有 `engineVersion` 在受影响列表（目前仅 `0.5.19`）时才出这条，否则同一句报错仍判成 `JOB_PATH_UNENCODABLE`。应用已自动加 `nvidia-smi` 兼容层，仍失败时提示回滚引擎 |
 
 配方另有 `PRESET_ID_INVALID`（400，id 不合 `DRAFT_ID_RE`）、`PRESET_SPEC_INVALID`（400，spec 不是 JSON 对象）、
 `PRESET_TOO_LARGE`（400，超过 512 KB），都在 `app/presets.py`。
@@ -410,6 +412,10 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
   全 ASCII 的 spec 没有这个字段（值为 `null`），行为与以前完全一致。别名计划失败
   （素材不存在、找不到可写的 ASCII 目录）返回 `400 JOB_ALIAS_FAILED`，不会留下排队任务。
   `POST /api/command/export` 遇到带 `aliases` 的任务会改用 `job.spec` 重建 argv（别名目录已经不存在了）。
+  **一个例外**：输出目录里若有引擎代码页无法表示的文件名（emoji、`U+FFFD`、少见的 CJK 扩展 B 字符），
+  即使是纯 ASCII 的 spec 也会生成 `aliases`——引擎在目标文件名被占用时会枚举该目录自增文件名，遇到这种
+  名字直接报 Win32 1113。此时 `output` 指向工作区、`destination` 仍是用户指定的真实路径，`finalize()`
+  负责移回。找不到可写 ASCII 目录时**不报错**，退回直接渲染（只有目标名恰好被占用才会复现 1113）。
 
 ---
 

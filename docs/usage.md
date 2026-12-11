@@ -247,6 +247,36 @@ curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://1
   没有这层别名，中文路径的脚本在应用外执行会报 `ffprobe failed (status 1)` / `win32 error 109`。
   工作区根自身必须是纯 ASCII：依次尝试数据目录下的 `alias`、`%ProgramData%\TelaStudio\alias`、
   `%TEMP%\TelaStudio-alias`。
+- **输出目录里不要留引擎无法转换的文件名**：tela 在你指定的输出文件**已经存在**时不会覆盖，而是去
+  **枚举该目录**给新文件起名（`ok.mp4` → `ok_00001.mp4`），枚举时把每个文件名按 ANSI 代码页转换。
+  只要目录里有一个名字转不了，整次渲染在第一帧之前就会中止，报
+  `No mapping for the Unicode character exists in the target multi-byte code page.`
+  （Win32 1113，应用里诊断码为 `JOB_PATH_UNENCODABLE`）。
+  - 注意判据是**「当前系统代码页能否表示」**，不是「是不是 ASCII」：在中文（CP936）系统上 `成片.mp4`
+    完全没问题，而 emoji（`🦊.mp4`）、`U+FFFD` 替换字符、少见的 CJK 扩展 B 区汉字会失败。
+  - 应用已经自动兜住这种情况：一旦发现目标目录里存在这种名字，就把 `-o` 改到 ASCII 工作区渲染，
+    结束后再把成品移回你指定的位置。所以**不需要手动改文件名**；但如果输出目录里确实有这类文件，
+    把它们移走或重命名会让整条链路更快（少一次移动）。
+  - 这条限制只作用于**输出目录**；素材路径里的 emoji 不受影响（素材走的是另一条别名链路）。
+- **引擎 0.5.19 在中文 Windows 上有一个上游编码缺陷**（已确认：上游 issue #260 / #284，PR #262 修复）。
+  同一个 Win32 1113 报错，原因却完全不同，不要和上面那条混淆：
+  - 0.5.19 给 `tela.exe` 加了 `<activeCodePage>UTF-8</activeCodePage>` 清单，进程从此按 UTF-8 解码
+    窄字符串；0.5.18 没有这个清单，用的是系统 ANSI 代码页（中文系统即 CP936）。
+  - 引擎在 `h3_open_ex()` 里、**CUDA 初始化之前**会跑一次显存预检，调用
+    `nvidia-smi --query-compute-apps=...` 等命令并读取它打印的**窄字节**。`nvidia-smi.exe` 没有 UTF-8
+    清单，在中文系统上输出的是 GBK；0.5.19 把这些 GBK 字节当 UTF-8 解码，于是
+    `MultiByteToWideChar` 失败（Win32 1113），进程 0.4 秒内退出，日志只有两行：
+    `tela: No mapping for the Unicode character exists in the target multi-byte code page.`
+  - **只影响中文路径**：只要当时占用 GPU 的进程里有一个路径带非 ASCII 字符（微信 / QQ / 中文用户名下的
+    程序），就会触发。这就是它看起来「时好时坏」、并且和你的模型、输出目录、参数完全无关的原因——
+    实测同一份 GBK 字节喂给 0.5.19 会崩，转成 UTF-8 就正常，而 0.5.18 两种情况都正常。
+  - 应用的处理：**自动给受影响的引擎加一层 `nvidia-smi` 兼容层**（`app/nvsmi.py`）。它在渲染的 `PATH`
+    最前面放一个 `nvidia-smi.cmd`，调用真正的 `nvidia-smi` 后把输出从 ANSI 代码页重编码为 UTF-8，
+    stderr 与退出码原样透传。引擎拿到的就是真 UTF-8，缺陷不再触发；不需要降级引擎、不需要改名。
+    只有**带该清单的引擎**才会加这一层，0.5.18 及更早版本的 argv 与环境变量逐字节不变。
+  - 如果仍然失败，诊断码为 `JOB_ENGINE_CODEPAGE`（与输出目录那条 `JOB_PATH_UNENCODABLE` 区分开）。
+    此时在「设置 → 引擎 → 备份与回滚」一键回滚到 0.5.18 即可（更新时旧版本会自动保留为备份），
+    或升级到 0.5.20 及以后。
 - **模型根仍建议用纯 ASCII 路径**：中文缓存目录实测可用，但把模型根指到中文路径**没有验证过**（引擎
   打印该路径时已经出现乱码，权重加载阶段可能找不到文件）。别名层不会替模型文件做改名或复制（动辄
   十几 GB），所以模型根、ComfyUI 复用目录请保持英文路径。
