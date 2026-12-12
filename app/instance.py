@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .netutil import connect_host, open_local
 from .util import atomic_write_json, now_iso, read_json
 
 log = logging.getLogger(__name__)
@@ -76,11 +77,21 @@ def pid_alive(pid: int) -> bool:
         return False
 
 
-def port_open(port: int, timeout: float = 0.6) -> bool:
+def url(data: dict[str, Any]) -> str:
+    """Address this instance is reachable at from this machine.
+
+    ``host`` is recorded by ``write()``; older records predate it and fall back
+    to loopback, which is what they were bound to.
+    """
+    port = int(data.get("port") or 0)
+    return f"http://{connect_host(str(data.get('host') or ''))}:{port}/"
+
+
+def port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.6) -> bool:
     if not port:
         return False
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+        with socket.create_connection((connect_host(host), port), timeout=timeout):
             return True
     except OSError:
         return False
@@ -92,7 +103,7 @@ def find_running() -> dict[str, Any] | None:
         return None
     if not pid_alive(int(data.get("pid") or 0)):
         return None
-    if not port_open(int(data.get("port") or 0)):
+    if not port_open(int(data.get("port") or 0), str(data.get("host") or "")):
         return None
     return data
 
@@ -104,34 +115,38 @@ def request_focus(data: dict[str, Any]) -> bool:
     if not port or not token:
         return False
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/api/window/focus",
+        f"http://{connect_host(str(data.get('host') or ''))}:{port}/api/window/focus",
         method="POST",
         headers={"X-Tela-Token": token, "Content-Length": "0"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
+        with open_local(req, timeout=2.0) as resp:
             return 200 <= resp.status < 300
     except (urllib.error.URLError, OSError) as exc:
         log.debug("focus request failed: %s", exc)
         return False
 
 
-def health(port: int, token: str | None = None, timeout: float = 1.5) -> dict[str, Any] | None:
+def health(
+    port: int, token: str | None = None, host: str = "127.0.0.1", timeout: float = 1.5
+) -> dict[str, Any] | None:
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/api/health",
+        f"http://{connect_host(host)}:{port}/api/health",
         headers={"X-Tela-Token": token or ""},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_local(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except Exception:
         return None
 
 
-def wait_health(port: int, token: str | None = None, timeout: float = 20.0) -> bool:
+def wait_health(
+    port: int, token: str | None = None, host: str = "127.0.0.1", timeout: float = 20.0
+) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if health(port, token, timeout=1.0):
+        if health(port, token, host, timeout=1.0):
             return True
         time.sleep(0.15)
     return False

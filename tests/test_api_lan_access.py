@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -13,13 +14,13 @@ from fastapi.testclient import TestClient
 from app.config import SettingsStore
 from app.engine import EngineManager
 from app.events import EventBus
-from app.server import AppContext, create_app
+from app.server import AccessThrottle, AppContext, create_app
 from app.services import EngineService
 
 TOKEN = "test-token"
 
 
-def _client(tmp_path: Path) -> TestClient:
+def _client(tmp_path: Path, bind_host: str = "127.0.0.1") -> TestClient:
     settings = SettingsStore(tmp_path / "config" / "settings.json")
     engine = EngineManager(root=tmp_path / "engines" / "tela")
     bus = EventBus()
@@ -32,6 +33,7 @@ def _client(tmp_path: Path) -> TestClient:
         port=8800,
         jobs_root=tmp_path / "data" / "jobs",
         library_root=tmp_path / "data" / "library",
+        bind_host=bind_host,
     )
     return TestClient(create_app(ctx))
 
@@ -134,3 +136,88 @@ def test_repeated_failures_get_locked(tmp_path, monkeypatch):
         # 锁定期间正确口令也不行，但探活不参与锁定
         assert client.get("/?k=let-me-in").status_code == 429
         assert client.get("/api/health").status_code == 200
+
+
+def test_bind_address_is_allowed_without_any_env(tmp_path, monkeypatch):
+    """绑定到 192.168.1.6 时，用它自己的地址打开必须能用。
+
+    以前要先猜出 TELA_ALLOW_ORIGINS 才能通过 CSRF 检查，主打功能开箱不可用。
+    """
+    monkeypatch.delenv("TELA_ALLOW_ORIGINS", raising=False)
+    with _client(tmp_path, bind_host="192.168.1.6") as client:
+        client.get("/")  # 首页下发会话 cookie
+        allowed = client.get("/api/settings", headers={"Origin": "http://192.168.1.6:8800"})
+        assert allowed.status_code == 200
+
+
+def test_wildcard_bind_allows_a_local_address(tmp_path, monkeypatch):
+    monkeypatch.delenv("TELA_ALLOW_ORIGINS", raising=False)
+    monkeypatch.setattr("app.netutil.local_ipv4_addresses", lambda: ["10.0.0.7"])
+    with _client(tmp_path, bind_host="0.0.0.0") as client:
+        client.get("/")
+        allowed = client.get("/api/settings", headers={"Origin": "http://10.0.0.7:8800"})
+        assert allowed.status_code == 200
+
+
+def test_foreign_origin_is_still_blocked_with_actionable_detail(tmp_path, monkeypatch):
+    """放行绑定地址不等于放开白名单：跨站来源依旧拒绝，但要告诉人怎么办。"""
+    monkeypatch.delenv("TELA_ALLOW_ORIGINS", raising=False)
+    with _client(tmp_path, bind_host="192.168.1.6") as client:
+        client.get("/")
+        blocked = client.get("/api/settings", headers={"Origin": "http://evil.example"})
+        assert blocked.status_code == 403
+        error = blocked.json()["error"]
+        assert error["code"] == "CSRF_ORIGIN"
+        assert "http://192.168.1.6:8800" in error["detail"]
+        assert "TELA_ALLOW_ORIGINS" in error["detail"]
+
+
+def test_gate_page_names_the_address_that_was_requested(tmp_path, monkeypatch):
+    """口令页把示例地址写成请求实际用的地址，省得人去猜端口。"""
+    monkeypatch.setenv("TELA_SHARED_SECRET", "let-me-in")
+    with _client(tmp_path) as client:
+        page = client.get("/")  # TestClient 的 Host 是 testserver
+        assert page.status_code == 401
+        assert "http://testserver/?k=" in page.text
+
+
+def test_wildcard_bind_allows_every_nic_behind_a_tun_proxy(tmp_path, monkeypatch):
+    """TUN 代理开着时，出口地址可能是 fake-ip，真正的网卡地址必须照样放行。
+
+    只信「默认出口网卡」的那一版会返回 198.18.0.1，于是 192.168.1.x 全部 403，
+    而打印出来的「局域网访问」是别的设备连不上的地址。
+    """
+    monkeypatch.delenv("TELA_ALLOW_ORIGINS", raising=False)
+    monkeypatch.setattr(
+        "app.netutil.local_ipv4_addresses",
+        lambda: ["198.18.0.1", "192.168.1.2", "192.168.1.118"],
+    )
+    with _client(tmp_path, bind_host="0.0.0.0") as client:
+        client.get("/")
+        for origin in ("http://192.168.1.2:8800", "http://192.168.1.118:8800"):
+            allowed = client.get("/api/settings", headers={"Origin": origin})
+            assert allowed.status_code == 200, origin
+
+
+def test_gate_page_follows_x_forwarded_proto(tmp_path, monkeypatch):
+    monkeypatch.setenv("TELA_SHARED_SECRET", "let-me-in")
+    with _client(tmp_path) as client:
+        page = client.get("/", headers={"X-Forwarded-Proto": "https"})
+        assert page.status_code == 401
+        assert "https://testserver/?k=" in page.text
+
+
+def test_throttle_prunes_idle_sources(monkeypatch):
+    """失败次数没到阈值、从未被锁定的来源也要能回收，否则按 IP 无限增长。"""
+    throttle = AccessThrottle(max_failures=10, lockout=60.0, delay=0.0)
+    stale = time.monotonic() - 3600
+    throttle._state = {f"10.0.0.{i}": [1.0, 0.0, stale] for i in range(600)}
+    throttle.record_failure("192.168.1.6")
+    assert list(throttle._state) == ["192.168.1.6"]
+
+
+def test_throttle_keeps_active_sources(monkeypatch):
+    throttle = AccessThrottle(max_failures=10, lockout=60.0, delay=0.0)
+    throttle._state = {f"10.0.0.{i}": [1.0, 0.0, time.monotonic()] for i in range(600)}
+    throttle.record_failure("192.168.1.6")
+    assert len(throttle._state) == 601

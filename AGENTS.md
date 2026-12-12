@@ -203,8 +203,16 @@ pnpm build
   `--no-window` / `--browser` 搭配：窗口模式始终加载 `http://127.0.0.1:<port>/`，在那里绑定
   内网地址会被拒绝（退出码 2）。不要让窗口模式静默地对外开放端口。
 - 除 `/api/health` 外，`/api` 请求必须经过 `tela_session` HttpOnly Cookie 或 `X-Tela-Token` 校验。
-- `Origin` 只允许当前端口；开发模式额外允许 `http://localhost:*`。局域网来源必须显式登记在
-  `TELA_ALLOW_ORIGINS`（fail-closed）。不要加 `Access-Control-Allow-Origin: *`。
+- `Origin` 只允许当前端口；开发模式额外允许 `http://localhost:*`。局域网模式下绑定地址自身的
+  origin 由 `netutil.bind_origins()` 自动加入，其余来源必须显式登记在 `TELA_ALLOW_ORIGINS`
+  （fail-closed）。不要改成「`Origin` 与 `Host` 相等就放行」——DNS rebinding 就是这么绕过去的；
+  也不要加 `Access-Control-Allow-Origin: *`。
+- 绑定地址是唯一事实来源：端口探测、就绪轮询、单实例记录（`host` 字段）与「已在运行」提示都走
+  `netutil.connect_host()`，不要再出现写死的 `127.0.0.1:<port>`。`--host` 只支持 IPv4。
+- 探测自己的服务一律走 `netutil.open_local()`：换成非回环地址后不再命中 `proxy_bypass`，
+  系统代理会把 `/api/health` 转成 502，启动就误报「后端启动超时」。
+- 通配绑定要枚举本机**所有** IPv4 地址（`local_ipv4_addresses()`），别只信默认出口网卡——
+  TUN 代理开着时那是 fake-ip（`198.18.x`），别的设备连不上。
 - 安全响应头必须在**每一个** return 上补齐，走 `_apply_security_headers()`：401 口令页与 303
   跳转曾经在 early return 上绕过它，结果口令页可以被 iframe 嵌套。
 - 访问口令（`TELA_SHARED_SECRET`）只在页面路径接受 `?k=`；API 侧走 `tela_access` cookie 或

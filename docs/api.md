@@ -29,10 +29,22 @@ Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这�
 `Origin` 头必须等于当前端口（`http://127.0.0.1:<port>` 或 `http://localhost:<port>`），
 开发模式额外放行任意 `http://localhost:*`；其他来源返回 `403 CSRF_ORIGIN`。
 
-局域网模式下浏览器发出的 `Origin` 是内网地址，必须用 `TELA_ALLOW_ORIGINS` 登记
-（逗号分隔，容忍首尾空格与结尾斜杠），例如 `TELA_ALLOW_ORIGINS=http://192.168.1.6:8800`。
-没登记就一律 `403 CSRF_ORIGIN`：这是有意的 fail-closed，报错文案不区分「来源没登记」
-与「来源不对」，避免给探测者更多信息。
+局域网模式下浏览器发出的 `Origin` 是内网地址。**绑定地址自身会进入白名单**：
+`--host 192.168.1.6` 放行 `http://192.168.1.6:<port>`；`--host 0.0.0.0` 放行本机**拥有的每一个**
+IPv4 地址（`getaddrinfo(hostname)` 的结果并上默认出口地址），所以两张网卡、TUN 代理同时存在时
+也不会只放行其中一个。于是「用这台机器的网卡地址打开 UI」开箱可用，不必先猜环境变量。
+
+注意「放行」与「打印」用的是同一份地址表但不同的过滤：`198.18.0.0/15`（RFC 2544 测试段，
+Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失败后的自分配）属于本机、
+可以进白名单，但**不会**被当成「局域网访问」地址打印出来——别的设备连不上它们。
+
+自定义主机名、前面挂了反向代理等情形仍需 `TELA_ALLOW_ORIGINS` 登记（逗号分隔，
+容忍首尾空格与结尾斜杠），例如 `TELA_ALLOW_ORIGINS=http://nas.local:8800,http://10.0.0.9:8800`。
+未登记的来源一律 `403 CSRF_ORIGIN`，`detail` 会写明该实例应当使用的地址以及这个变量名——
+这类 403 基本都是配置没跟上，指路比含糊更省事。
+
+白名单始终是固定地址列表，**不是**「`Origin` 与 `Host` 相等就放行」：DNS rebinding
+（把恶意域名解析到内网 IP）正是靠两者相等来绕过同源检查的，那样做等于把门打开。
 
 响应默认带 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`、
 `Permissions-Policy`；HTML 页面额外带 CSP 与 `Cache-Control: no-store`。
@@ -51,6 +63,7 @@ Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这�
 | API 带 `X-Tela-Access: <口令>` | 校验通过，给脚本/curl 用（仍需 `X-Tela-Token` 或 `tela_session`） |
 | 未授权 | 页面 `401` + 口令提示页；API `401 ACCESS_DENIED` |
 | 连续猜错 | 同一来源达到 `TELA_ACCESS_MAX_FAILURES`（默认 5）后锁定 `TELA_ACCESS_LOCKOUT` 秒（默认 60），期间 `429 ACCESS_LOCKED` 并带 `Retry-After` |
+| 已授权用户在同一来源失败后 | **同样被锁**：锁定发生在口令校验之前，`tela_access` cookie 不豁免；换个来源（或等锁过期）才能恢复 |
 
 每次猜错还会固定延迟 `TELA_ACCESS_DELAY` 秒（默认 0.35），把在线爆破从线路速度压到每秒几次。
 计数只在进程内，重启即清空；口令是那个模式下唯一的缓解手段，但仍不替代防火墙、TLS 与反向代理。
@@ -83,7 +96,8 @@ Tela Desktop 的桌面外壳与前端 SPA 都通过本机 HTTP API 通信。这�
 | 422 | `VALIDATION`（请求体不合法） |
 | 400 | 其他业务错误，含 `ENGINE_LINKED`、`ENGINE_IN_USE`、`ENGINE_HASH_MISMATCH`、`ENGINE_GPU_UNSUPPORTED` |
 
-鉴权与网关层另有一套（中间件直接返回，状态码也登记在 `_status_for()` 里便于统一查询）：
+鉴权与网关层另有一套，中间件直接返回，但状态码同样取自 `_status_for()`
+（不是另写一份数字，所以这张表和实现不会分叉）：
 
 | 状态 | code | 触发条件 |
 | --- | --- | --- |

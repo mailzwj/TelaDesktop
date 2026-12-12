@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -49,6 +50,7 @@ from .modelfiles import (
     import_models,
     move_model,
 )
+from .netutil import bind_origins
 from .presets import PresetError, PresetStore
 from .queueio import export_jobs, plan_import
 from .runner import JobRunner
@@ -493,6 +495,7 @@ class AppContext:
         external_engine: bool = False,
         jobs_root: Path | None = None,
         library_root: Path | None = None,
+        bind_host: str = "127.0.0.1",
     ) -> None:
         self.settings = settings
         self.engine = engine
@@ -500,6 +503,9 @@ class AppContext:
         self.service = service
         self.token = token
         self.port = port
+        # 绑定地址参与两件事：来源白名单要放行「绑定地址自身的 origin」，
+        # 就绪探测与单实例记录要用它决定连哪个地址（见 app/netutil.py）。
+        self.bind_host = bind_host
         self.dev = dev
         self.external_engine = external_engine
         self.doctor = DoctorCache(engine)
@@ -718,11 +724,12 @@ class AccessThrottle:
         self.max_failures = max(1, int(max_failures))
         self.lockout = max(0.0, lockout)
         self.delay = max(0.0, delay)
-        self._state: dict[str, list[float]] = {}  # 来源 -> [连续失败次数, 锁定截止时间]
+        # 来源 -> [连续失败次数, 锁定截止时间, 最后一次失败时间]
+        self._state: dict[str, list[float]] = {}
 
     def locked_for(self, key: str) -> float:
         """剩余锁定秒数；0 表示未锁定。"""
-        _failures, locked_until = self._state.get(key, [0.0, 0.0])
+        _failures, locked_until, _seen = self._state.get(key, [0.0, 0.0, 0.0])
         remaining = locked_until - time.monotonic()
         if remaining > 0:
             return remaining
@@ -731,24 +738,32 @@ class AccessThrottle:
         return 0.0
 
     def record_failure(self, key: str) -> None:
-        failures, _locked_until = self._state.get(key, [0.0, 0.0])
+        failures, _locked_until, _seen = self._state.get(key, [0.0, 0.0, 0.0])
         failures += 1
+        now = time.monotonic()
         locked_until = 0.0
         if failures >= self.max_failures:
-            locked_until = time.monotonic() + self.lockout
+            locked_until = now + self.lockout
             failures = 0.0  # 解锁后重新计数，避免一次手滑被永久惩罚
-        self._state[key] = [failures, locked_until]
+        self._state[key] = [failures, locked_until, now]
         self._prune()
 
     def reset(self, key: str) -> None:
         self._state.pop(key, None)
 
     def _prune(self) -> None:
+        """回收过期与长期闲置的来源，避免按 IP 无限增长。
+
+        只清「锁定已过期」的条目是不够的：失败次数没到阈值、``locked_until``
+        一直是 0 的条目永远不会被回收，扫一遍 IP 段就能把字典撑大。
+        """
         if len(self._state) <= 512:
             return
         now = time.monotonic()
-        for key in [k for k, (_f, until) in self._state.items() if until and until < now]:
-            self._state.pop(key, None)
+        idle_cutoff = now - max(self.lockout, 300.0)
+        for key, (_failures, until, seen) in list(self._state.items()):
+            if (until and until < now) or seen < idle_cutoff:
+                self._state.pop(key, None)
 
 
 def create_app(ctx: AppContext) -> FastAPI:
@@ -763,11 +778,19 @@ def create_app(ctx: AppContext) -> FastAPI:
         f"http://127.0.0.1:{ctx.port}",
         f"http://localhost:{ctx.port}",
     }
-    # 局域网部署：额外放行显式配置的来源（逗号分隔，如 http://192.168.1.6:8800）
+    # 局域网部署：绑定地址本身就是「同源」的一部分，先放行它。
+    # 否则 --host 0.0.0.0 之后第一次用 http://192.168.1.6:8800 打开会得到
+    # 一个笼统的 403 CSRF_ORIGIN，主打功能开箱不可用，还得先猜出环境变量。
+    # 仍然是固定地址列表（不是「Origin 与 Host 相等就放行」），所以 DNS
+    # rebinding 那类 Origin==Host 的请求依旧过不去。
+    bind_origin_list = bind_origins(ctx.bind_host, ctx.port)
+    allowed_origins.update(bind_origin_list)
+    # 额外放行显式配置的来源（逗号分隔，如 http://192.168.1.6:8800）
     for _origin in os.environ.get("TELA_ALLOW_ORIGINS", "").split(","):
         _origin = _origin.strip().rstrip("/")
         if _origin:
             allowed_origins.add(_origin)
+    suggested_origin = (bind_origin_list or [f"http://127.0.0.1:{ctx.port}"])[0]
 
     # 局域网部署：可选的一层访问口令。设置后，未带口令的请求连首页都打不开，
     # 避免“谁都能 GET / 就白拿会话 cookie”的问题。
@@ -833,7 +856,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                             "口令尝试过于频繁，请稍后再试",
                             f"{retry_after}s 后重试",
                         ),
-                        status_code=429,
+                        status_code=_status_for("ACCESS_LOCKED"),
                         headers={"Retry-After": retry_after},
                     ),
                     path,
@@ -865,13 +888,21 @@ def create_app(ctx: AppContext) -> FastAPI:
                                 "缺少局域网访问口令",
                                 "API 不接受 ?k=：请先访问首页换取 cookie，或带 X-Tela-Access 头",
                             ),
-                            status_code=401,
+                            status_code=_status_for("ACCESS_DENIED"),
                         ),
                         path,
                     )
                 if not is_api:
                     return _apply_security_headers(
-                        HTMLResponse(_access_page(), status_code=401), path, html=True
+                        HTMLResponse(
+                            _access_page(
+                                request.headers.get("host", ""),
+                                request.headers.get("x-forwarded-proto", ""),
+                            ),
+                            status_code=401,
+                        ),
+                        path,
+                        html=True,
                     )
             elif given or access_header:
                 throttle.reset(client_key)
@@ -879,7 +910,15 @@ def create_app(ctx: AppContext) -> FastAPI:
         if origin and origin not in allowed_origins:
             if not (ctx.dev and origin.startswith("http://localhost:")):
                 return _apply_security_headers(
-                    JSONResponse(_error_payload("CSRF_ORIGIN", "请求来源不被允许", origin), status_code=403),
+                    JSONResponse(
+                        _error_payload(
+                            "CSRF_ORIGIN",
+                            "请求来源不被允许",
+                            f"{origin} 不在白名单；本实例请用 {suggested_origin} 打开，"
+                            "其他地址需加入 TELA_ALLOW_ORIGINS（逗号分隔）",
+                        ),
+                        status_code=403,
+                    ),
                     path,
                 )
 
@@ -2267,24 +2306,122 @@ def _probe_path(raw: str) -> dict[str, Any]:
     }
 
 
-def _access_page() -> str:
-    return """<!doctype html>
+# 口令页是操作者被锁在门外时唯一能看到的页面，所以它自带样式：既不能依赖
+# web/dist 构建过，也不能依赖静态资源通过口令门（/assets/* 同样要过 guard）。
+# 但配色/圆角/字体沿用 web/src/styles.css 的设计令牌，布局里只引用同名变量，
+# 不写死颜色；tests/test_access_page.py 会比对这里的取值与 styles.css，
+# 两份调色板不可能悄悄漂移。
+_ACCESS_PAGE_TOKENS = {
+    "bg": "#0b0e14",
+    "surface-1": "#11151d",
+    "surface-2": "#161b24",
+    "border": "#2e3746",
+    "border-soft": "#232b37",
+    "text": "#e8edf5",
+    "text-soft": "#c3ccda",
+    "muted": "#9aa6b8",
+    "text-faint": "#6f7c90",
+    "accent": "#f0b45e",
+    "accent-dim": "rgba(240, 180, 94, 0.14)",
+    "accent-border": "rgba(240, 180, 94, 0.38)",
+    "radius-sm": "6px",
+    "radius": "9px",
+    "radius-lg": "12px",
+    "shadow-3": "0 18px 48px rgba(0, 0, 0, 0.5)",
+    "font-ui": (
+        '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif'
+    ),
+    "font-display": (
+        '"Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif'
+    ),
+    "font-mono": (
+        '"Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace'
+    ),
+}
+
+# {{TOKENS}} / {{URL}} 由 _access_page() 填充，避免与 CSS 的大括号打架。
+_ACCESS_PAGE_HTML = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
 <title>Tela Desktop · 需要访问口令</title>
 <style>
- body { background:#0B0E14; color:#E8EDF5; font:14px/1.7 "Segoe UI","Microsoft YaHei UI",sans-serif;
-        display:flex; min-height:100vh; align-items:center; justify-content:center; margin:0; }
- main { max-width:620px; padding:40px; border:1px solid #2E3746; border-radius:14px; background:#11151D; }
- h1 { font-size:18px; margin:0 0 12px; }
- p { margin:8px 0; color:#9AA7B8; }
- code { background:#1B2130; padding:2px 6px; border-radius:5px; color:#E8EDF5; }
+:root {
+  color-scheme: dark;
+{{TOKENS}}
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; padding: 32px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg); color: var(--text);
+  font-family: var(--font-ui); font-size: 13px; line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  width: 100%; max-width: 560px; padding: 32px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface-1); box-shadow: var(--shadow-3);
+}
+.eyebrow {
+  display: inline-block; margin: 0 0 14px; padding: 3px 9px;
+  border: 1px solid var(--accent-border); border-radius: 999px;
+  background: var(--accent-dim); color: var(--accent);
+  font-size: 11px; letter-spacing: 0.06em;
+}
+h1 {
+  margin: 0 0 10px; font-family: var(--font-display);
+  font-size: 19px; font-weight: 600; letter-spacing: -0.01em;
+}
+p { margin: 0 0 16px; color: var(--muted); }
+p.lead { color: var(--text-soft); }
+ol { margin: 0; padding-left: 20px; color: var(--muted); }
+li { margin: 0 0 14px; }
+li:last-child { margin-bottom: 0; }
+li > span { display: block; margin-bottom: 8px; }
+code { font-family: var(--font-mono); font-size: 12px; }
+p code {
+  padding: 2px 6px; border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text);
+}
+pre {
+  margin: 0; padding: 12px 14px; overflow-x: auto;
+  border: 1px solid var(--border-soft); border-radius: var(--radius);
+  background: var(--surface-2);
+}
+pre code { color: var(--accent); }
+footer {
+  margin-top: 20px; padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-faint); font-size: 12px;
+}
 </style></head><body><main>
-<h1>需要局域网访问口令</h1>
-<p>这个实例开启了访问口令保护（<code>TELA_SHARED_SECRET</code>），直接打开地址不会授权。</p>
-<p>请使用带口令的完整链接访问一次：</p>
-<p><code>http://&lt;主机&gt;:&lt;端口&gt;/?k=&lt;口令&gt;</code></p>
-<p>验证通过后会在本机写入一个 cookie，之后直接打开首页即可。</p>
+<p class="eyebrow">局域网访问</p>
+<h1>需要访问口令</h1>
+<p class="lead">这个实例开启了访问口令（<code>TELA_SHARED_SECRET</code>），直接打开地址不会授权。</p>
+<ol>
+<li><span>用带口令的完整链接访问一次：</span><pre><code>{{URL}}</code></pre></li>
+<li>验证通过后会写入 <code>tela_access</code> cookie 并跳回干净地址，之后直接打开首页即可。</li>
+<li>口令不会留在地址栏历史里；换了浏览器或清了 cookie，需要重新走一次。</li>
+</ol>
+<footer>口令由部署者设置。忘记口令时，需重启实例并修改 <code>TELA_SHARED_SECRET</code>。</footer>
 </main></body></html>"""
+
+
+def _access_page(host_hint: str = "", scheme: str = "http") -> str:
+    """口令页；``host_hint`` / ``scheme`` 来自请求，只用来把示例地址写准。"""
+    host = (host_hint or "").strip()
+    # Host 头是请求方给的，写回页面前必须确认它长得像个地址：只允许字母、
+    # 数字、点、横线、方括号和冒号（IPv6 与 :port 都要过），并且转义。
+    if not host or len(host) > 80 or not re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+", host):
+        host = "<主机>:<端口>"
+    # 挂在 HTTPS 反向代理后面时，示例写 http:// 会把人引到一个连不上的地址。
+    proto = (scheme or "").strip().lower()
+    if proto not in {"http", "https"}:
+        proto = "http"
+    url = html.escape(f"{proto}://{host}/?k=<口令>")
+    tokens = "\n".join(f"  --{name}: {value};" for name, value in _ACCESS_PAGE_TOKENS.items())
+    return _ACCESS_PAGE_HTML.replace("{{TOKENS}}", tokens).replace("{{URL}}", url)
 
 
 def _placeholder_html(dist: Path) -> str:

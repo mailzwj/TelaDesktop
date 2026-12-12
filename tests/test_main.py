@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import ast
+import http.server
+import socket
 import sys
+import threading
 from pathlib import Path
+
+import pytest
 
 from app import main as main_mod
 
@@ -73,13 +78,23 @@ def test_start_server_disables_uvicorn_log_config(monkeypatch) -> None:
 
 
 def test_loopback_spellings_are_recognised() -> None:
-    for host in ("127.0.0.1", "localhost", "LOCALHOST", " 127.0.0.1 ", "::1"):
+    for host in ("127.0.0.1", "localhost", "LOCALHOST", " 127.0.0.1 "):
         assert main_mod.is_loopback(host), host
 
 
 def test_non_loopback_hosts_are_not_loopback() -> None:
     for host in ("0.0.0.0", "192.168.1.6", "::", "", "example.com"):
         assert not main_mod.is_loopback(host), host
+
+
+def test_ipv6_host_is_refused_with_a_message() -> None:
+    """IPv6 走不到 pick_port：那里只有 AF_INET，会以 gaierror 崩掉。"""
+    for host in ("::1", "::", "fe80::1"):
+        for flag in ([], ["--no-window"], ["--browser"], ["--smoke-test"]):
+            args = main_mod.parse_args(["--host", host, *flag])
+            error = main_mod.lan_host_error(args)
+            assert error, (host, flag)
+            assert "IPv6" in error and "IPv4" in error, (host, flag)
 
 
 def test_lan_host_is_refused_in_window_mode() -> None:
@@ -138,7 +153,11 @@ def test_main_exits_before_binding_when_lan_bind_is_refused(monkeypatch) -> None
     monkeypatch.setattr(main_mod, "_set_app_id", lambda: None)
     monkeypatch.setattr(main_mod.paths, "ensure_runtime_dirs", lambda: None)
     monkeypatch.setattr(main_mod.logging_setup, "configure", lambda *a, **k: None)
-    monkeypatch.setattr(main_mod, "pick_port", lambda preferred=0: started.append("pick_port") or 1234)
+    monkeypatch.setattr(
+        main_mod,
+        "pick_port",
+        lambda preferred=0, host="127.0.0.1": started.append("pick_port") or 1234,
+    )
     monkeypatch.setattr(main_mod, "_start_server", lambda *a, **k: started.append("_start_server"))
     monkeypatch.setattr(main_mod, "_message_box", lambda text, title="": shown.append(text))
 
@@ -147,3 +166,84 @@ def test_main_exits_before_binding_when_lan_bind_is_refused(monkeypatch) -> None
     assert code == 2
     assert started == [], "nothing may be bound when the combination is refused"
     assert shown and "0.0.0.0" in shown[0]
+
+
+# --- 启动链路不再假设回环（review issue 8） --------------------------------
+
+
+def test_pick_port_binds_the_requested_address() -> None:
+    """端口可用性必须在「将要绑定」的地址上判断。
+
+    192.0.2.1 是 TEST-NET-1，永远不属于本机：绑定它会立刻失败，这正是
+    我们想要的早期报错，而不是等 25s 的就绪探测超时。
+    """
+    with pytest.raises(SystemExit):
+        main_mod.pick_port(8765, "192.0.2.1")
+    assert main_mod.pick_port(0, "127.0.0.1") > 0
+
+
+def test_wait_ready_probes_the_bound_address(monkeypatch) -> None:
+    seen: list[str] = []
+
+    class FakeResponse:
+        status = 200
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+        def __enter__(self) -> "FakeResponse":
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+    def fake_open(req, timeout=0):  # noqa: ANN001
+        seen.append(req.full_url)
+        return FakeResponse()
+
+    monkeypatch.setattr(main_mod, "open_local", fake_open)
+
+    assert main_mod._wait_ready(8800, "t", "192.168.1.6") == {"ok": True}
+    assert seen == ["http://192.168.1.6:8800/api/health"]
+
+    seen.clear()
+    # 通配绑定经由回环访问
+    main_mod._wait_ready(8800, "t", "0.0.0.0")
+    assert seen == ["http://127.0.0.1:8800/api/health"]
+
+
+def test_wait_ready_ignores_the_system_proxy(monkeypatch) -> None:
+    """自探针不能走系统代理。
+
+    换成探测绑定地址之后不再命中 ``proxy_bypass``：系统里有 TUN/LAN 代理时，
+    请求会被代理转一圈并以 502 返回，启动就报「后端启动超时」，而服务其实是好的。
+    这里真的起一个 HTTP 服务，并把代理指到一个必然失败的地址。
+    """
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - http.server 的约定
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            return None
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    # 代理指向一个关着的端口：任何走代理的请求都会失败
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    try:
+        assert main_mod._wait_ready(port, "t", "127.0.0.1", timeout=5.0) == {"ok": True}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

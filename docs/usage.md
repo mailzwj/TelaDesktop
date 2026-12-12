@@ -184,12 +184,19 @@
 
 1. 绑定到内网网卡：`TelaDesktop.exe --no-window --host 0.0.0.0 --port 8800`
    （端口请固定，`--port 0` 自动选端口对远端没有意义；也可用 `TELA_BIND` 指定）。
+   `--host` 只接受 IPv4；IPv6 地址（`::1`、`fe80::1` 等）会被明确拒绝并给提示，而不是启动到一半失败。
    **`--host` 只能和 `--no-window` 或 `--browser` 一起用**：窗口模式始终加载
    `http://127.0.0.1:<端口>/`，若在那里绑定内网地址，端口已经对外开放而界面毫无提示。
    这种组合会被直接拒绝并退出（退出码 2），不会启动服务。
-2. 登记浏览器来源：`TELA_ALLOW_ORIGINS=http://<本机IP>:8800`。浏览器发出的 `Origin`
-   必须在这个白名单里，否则写操作返回 `403 CSRF_ORIGIN`；多个来源用逗号分隔
-   （常见组合是内网 IP + `localhost`）。
+   启动后控制台先打印本机地址 `http://127.0.0.1:8800/`；用 `--host 0.0.0.0` 时再多打一行
+   「局域网访问」，列出本机每一张网卡的地址（多网卡时是多个，挑另一台电脑能通的那个）。
+   绑定具体地址（`--host 192.168.1.6`）时两行相同，只打印一行。
+   这一行会跳过 `198.18.x`（TUN 代理的 fake-ip）与 `169.254.x`——那些地址别的设备连不上。
+2. 浏览器来源：**本机拥有的地址已自动放行**，用上一步打印的内网地址打开就能用，
+   不需要额外配置。只有自定义主机名、反向代理这类地址才需要登记
+   `TELA_ALLOW_ORIGINS`，逗号分隔，例如
+   `TELA_ALLOW_ORIGINS=http://nas.local:8800,http://10.0.0.9:8800`；
+   未登记的来源返回 `403 CSRF_ORIGIN`，`detail` 会告诉你该用哪个地址。
 3. 只对可信网段放行端口，例如：
    ```
    netsh advfirewall firewall add rule name="TelaDesktop Web 8800" dir=in action=allow protocol=TCP localport=8800 remoteip=192.168.1.0/24 profile=any

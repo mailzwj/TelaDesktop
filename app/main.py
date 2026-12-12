@@ -20,6 +20,15 @@ from . import __version__, instance, logging_setup, paths
 from .config import SettingsStore, ensure_user_dirs
 from .engine import EngineError, EngineManager
 from .events import EventBus
+from .netutil import (
+    bind_origins,
+    connect_host,
+    is_ipv6,
+    is_loopback,
+    is_wildcard,
+    lan_addresses,
+    open_local,
+)
 from .services import EngineService
 from .server import AppContext, create_app
 
@@ -47,21 +56,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def pick_port(preferred: int = 0) -> int:
+def pick_port(preferred: int = 0, host: str = "127.0.0.1") -> int:
+    """Pick a free port on ``host``.
+
+    The availability probe binds the address the server will actually bind: a
+    port that is free on 127.0.0.1 can still be taken on 192.168.1.6, and a
+    non-local address fails here instead of 25s later in the readiness probe.
+    """
+    bind_host = host or "127.0.0.1"
     if preferred:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             try:
-                probe.bind(("127.0.0.1", preferred))
+                probe.bind((bind_host, preferred))
                 return preferred
             except OSError as exc:
-                raise SystemExit(f"端口 {preferred} 已被占用：{exc}") from exc
+                raise SystemExit(f"无法在 {bind_host}:{preferred} 上监听：{exc}") from exc
     for _ in range(50):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.bind(("127.0.0.1", 0))
+            probe.bind((bind_host, 0))
             port = probe.getsockname()[1]
         if port:
             return int(port)
-    raise SystemExit("无法分配本地端口")
+    raise SystemExit(f"无法在 {bind_host} 上分配端口")
 
 
 def _message_box(text: str, title: str = "Tela Desktop") -> None:
@@ -69,15 +85,6 @@ def _message_box(text: str, title: str = "Tela Desktop") -> None:
         ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)
     except Exception:
         print(text, file=sys.stderr)
-
-
-# Loopback spellings that keep the API unreachable from other hosts.
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"}
-
-
-def is_loopback(host: str) -> bool:
-    """True when ``host`` binds only the local machine."""
-    return (host or "").strip().lower() in LOOPBACK_HOSTS
 
 
 def lan_host_error(args: argparse.Namespace) -> str:
@@ -88,6 +95,11 @@ def lan_host_error(args: argparse.Namespace) -> str:
     there would expose the port to the network while the operator sees an
     ordinary local window - the one combination that must never be silent.
     """
+    if is_ipv6(args.host):
+        return (
+            f"--host {args.host} 是 IPv6 地址，本应用只支持 IPv4 绑定。\n\n"
+            "请改用 IPv4 地址（如 127.0.0.1、0.0.0.0 或 192.168.1.6）。"
+        )
     if is_loopback(args.host):
         return ""
     if args.no_window or args.browser or args.smoke_test:
@@ -144,16 +156,21 @@ def _start_server(app, port: int, host: str = "127.0.0.1") -> tuple[Any, threadi
     return server, thread
 
 
-def _wait_ready(port: int, token: str, timeout: float = 25.0) -> dict[str, Any]:
+def _wait_ready(
+    port: int, token: str, host: str = "127.0.0.1", timeout: float = 25.0
+) -> dict[str, Any]:
+    # 轮询必须走「这台机器能连上的地址」：绑定 192.168.1.6 时 127.0.0.1 上
+    # 根本没有监听，旧实现会白等 25s 再报「后端启动超时」。
+    probe_host = connect_host(host)
     deadline = time.time() + timeout
     last_error: Exception | None = None
     while time.time() < deadline:
         try:
             req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/health",
+                f"http://{probe_host}:{port}/api/health",
                 headers={"X-Tela-Token": token},
             )
-            with urllib.request.urlopen(req, timeout=1.0) as resp:
+            with open_local(req, timeout=1.0) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception as exc:  # noqa: BLE001 - startup polling
             last_error = exc
@@ -193,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         if running:
             instance.request_focus(running)
             print(
-                f"Tela Desktop 已在运行：http://127.0.0.1:{running.get('port')}（pid {running.get('pid')}）",
+                f"Tela Desktop 已在运行：{instance.url(running)}（pid {running.get('pid')}）",
                 file=sys.stderr if not args.dev else sys.stdout,
             )
             return 0
@@ -201,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = SettingsStore()
     ensure_user_dirs(settings)
     token = instance.new_token()
-    port = pick_port(args.port)
+    port = pick_port(args.port, args.host)
 
     bus = EventBus()
     external_dir = Path(args.engine_dir).expanduser().resolve() if args.engine_dir else None
@@ -227,11 +244,12 @@ def main(argv: list[str] | None = None) -> int:
         port=port,
         dev=args.dev,
         external_engine=bool(external_dir),
+        bind_host=args.host,
     )
     app = create_app(ctx)
     server, thread = _start_server(app, port, args.host)
     try:
-        health = _wait_ready(port, token)
+        health = _wait_ready(port, token, args.host)
     except SystemExit:
         server.should_exit = True
         raise
@@ -266,27 +284,34 @@ def main(argv: list[str] | None = None) -> int:
         thread.join(timeout=5)
         return 0
 
-    instance.write(port, token, appVersion=__version__, engineDir=str(external_dir) if external_dir else "")
-    url = f"http://127.0.0.1:{port}/"
+    # host 记进单实例记录：下次启动时「已在运行」提示与焦点请求都要用它，
+    # 否则绑定 192.168.1.6 的实例会被告知去 127.0.0.1 找自己。
+    instance.write(
+        port,
+        token,
+        host=args.host,
+        appVersion=__version__,
+        engineDir=str(external_dir) if external_dir else "",
+    )
+    url = f"http://{connect_host(args.host)}:{port}/"
     log.info("UI url: %s", url)
-    lan_url = ""
-    if args.host not in ("127.0.0.1", "localhost"):
-        try:
-            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            probe.connect(("8.8.8.8", 80))  # 不真的发包，只为拿到默认出口网卡的地址
-            lan_ip = probe.getsockname()[0]
-            probe.close()
-            lan_url = f"http://{lan_ip}:{port}/"
-            log.info("LAN url: %s", lan_url)
-        except OSError:
-            pass
+    # 通配绑定要列出全部可用网卡地址：只有一个时（常见情况）就是一行，
+    # 多网卡时把每个都写出来，省得人猜哪张网卡是通的。具体地址绑定则与
+    # 上面那行相同，不重复打印。
+    lan_urls: list[str] = []
+    if is_wildcard(args.host):
+        lan_urls = [f"http://{ip}:{port}/" for ip in lan_addresses()]
+    elif bind_origins(args.host, port):
+        lan_urls = [url]
+    if lan_urls:
+        log.info("LAN urls: %s", ", ".join(lan_urls))
 
     exit_code = 0
     try:
         if args.no_window:
             print(f"Tela Desktop API: {url}")
-            if lan_url:
-                print(f"局域网访问: {lan_url}")
+            if lan_urls and lan_urls != [url]:
+                print(f"局域网访问: {'  '.join(lan_urls)}")
             print("按 Ctrl+C 退出。")
             try:
                 while not ctx.shutting_down:
