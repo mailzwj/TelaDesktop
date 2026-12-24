@@ -16,7 +16,7 @@
 
 ---
 
-## PR #18 合入与 Turing（`sm_75`）修复（2026-12-24）
+## 0.18.0 Turing（`sm_75`）支持与自编译引擎引导（2026-12-24）
 
 > 合入 PR #18（`feat/hardware: 支持 Turing sm_75`），并按其审查意见修复：
 > ① `no kernel image` 改走独立诊断 `JOB_GPU_KERNEL_MISSING`，引擎 doctor 映射
@@ -26,7 +26,11 @@
 > `400 ENGINE_SM75_KERNEL_REQUIRED`，只保留「导入 zip」；④ `sm_75` 上 `w4a4` /
 > `vae-video-dec=int4` 由 `V15_TURING_QUANT` 拦下；⑤ `sm_75` 配 tela `< 0.5.20` 报
 > `V01_GPU_ENGINE_VERSION`；⑥ 同步 README / features / usage / api / design 的旧口径。
-> 验证：`pytest` **1446 passed**；`tsc --noEmit` 通过；`pnpm build` 通过。
+> 验证：`pytest` **1446 passed**；`tsc --noEmit` 通过；`pnpm build` 通过；
+> `build.ps1 -Version 0.18.0` 完整流水线通过，冒烟 `/api/health` 为 `version 0.18.0`。
+> 产物：`dist\TelaDesktop-Setup-0.18.0.exe`（23,110,776 B，SHA256
+> `B6A81C67BF57C8690A633B08F397CDE380AFE9B1D0E0268C630DC1841FC01F5D`），
+> 未内置引擎；详见 `docs/release-0.18.0.md`。
 
 ---
 

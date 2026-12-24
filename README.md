@@ -13,7 +13,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 | | |
 | --- | --- |
-| 当前版本 | **`0.13.2`**（2026-12-20），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
+| 当前版本 | **`0.18.0`**（2026-12-24），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
 | 平台 | Windows 10/11 x64，NVIDIA RTX 20/30/40/50 系与 GTX 16 系（`sm_75` / `sm_86` / `sm_89` / `sm_120` / `sm_121`）；`sm_75` 需用 tela 源码自编译含 75 内核的引擎 |
 | 形态 | 单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源 |
 | 许可 | 本项目 Apache-2.0；tela 引擎与其模型权重另有协议，见[协议与上游依赖](#协议与上游依赖) |
@@ -553,8 +553,11 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 
 ## 版本记录
 
-当前 `0.13.2`（2026-12-20）。最近几个版本的要点：
+当前 `0.18.0`（2026-12-24）。最近几个版本的要点：
 
+- **0.18.0** —— 支持 Turing（`sm_75`）并提示自编译引擎：官方包不含 75 内核，`sm_75` 禁用一键
+  安装/更新、保留导入 zip；`no kernel image` 独立诊断；`sm_75` 的 `w4a4` / `int4` 解码与旧引擎
+  版本校验补齐。
 - **0.13.2** —— 修复采样预览卡顿后停在静帧且无法恢复：取帧改单飞循环，预览端点读入内存返回，
   SSE / 轮询按 `seq` 单调合并。
 - **0.13.1** —— 资产页新增 tela 官方 / MiniMax H3 基础模型网盘链接；所有 AI 优化增加中文 / English
