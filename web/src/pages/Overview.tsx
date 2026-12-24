@@ -28,7 +28,7 @@ import type { ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import type { Bootstrap, DoctorResult } from "../lib/types";
 import { bytes, dateTime, gb, relativeTime } from "../lib/format";
-import { isRtx20 } from "../lib/gpu";
+import { needsSm75Kernel } from "../lib/gpu";
 import { settingsHash } from "../lib/router";
 import { useAppUpdate } from "../lib/queries";
 import { toast } from "../stores/toasts";
@@ -161,7 +161,7 @@ export function OverviewPage({
         <Card className="col-7">
           <CardHeader
             title="图形硬件"
-            subtitle="tela 仅支持 NVIDIA RTX 20 / 30 / 40 / 50 系列"
+            subtitle="tela 支持 NVIDIA Turing（RTX 20 / GTX 16）与 RTX 30 / 40 / 50 系列"
             icon={<Cpu size={18} />}
             actions={<StatusPill tone={readiness.supported ? "ok" : "error"}>{readiness.supported ? "受支持" : "不受支持"}</StatusPill>}
           />
@@ -203,12 +203,15 @@ export function OverviewPage({
                 ))}
               </div>
             )}
-            {isRtx20(hardware.gpu) && (
-              <InlineAlert tone="warn" title="20 系需要自编译 sm_75 内核">
-                官方 tela 发布包不含 sm_75 内核：引擎本身支持，但需用 tela 源码按
-                -DCMAKE_CUDA_ARCHITECTURES=75 自编译后再导入，否则出片会报 no kernel image。
-              </InlineAlert>
-            )}
+            {readiness.supported &&
+              needsSm75Kernel(hardware.gpu) &&
+              doctor?.gpu?.kernelImageOk !== true && (
+                <InlineAlert tone="warn" title="Turing（sm_75）需要自编译内核">
+                  官方 tela 发布包不含 sm_75 内核：若使用官方包，需用 tela 源码按
+                  -DCMAKE_CUDA_ARCHITECTURES=75 自编译后再导入，否则出片会报 no kernel image。
+                  RTX 20 / GTX 16 同属 sm_75。
+                </InlineAlert>
+              )}
           </CardBody>
         </Card>
 

@@ -48,7 +48,7 @@ def test_cu134_driver_is_supported() -> None:
     assert "CUDA 13.0" in readiness.detail
 
 
-def test_rtx20_gets_the_self_compiled_kernel_note() -> None:
+def test_turing_gets_the_self_compiled_kernel_note() -> None:
     gpu = GpuInfo(
         present=True,
         name="NVIDIA GeForce RTX 2060",
@@ -58,13 +58,12 @@ def test_rtx20_gets_the_self_compiled_kernel_note() -> None:
         source="test",
     )
 
-    assert gpu.is_rtx20 is True
+    assert gpu.needs_sm75_kernel is True
     assert "自编译" in evaluate(gpu).detail
 
 
-def test_gtx16_shares_sm75_but_gets_no_rtx20_note() -> None:
-    # GTX 16-series is also Turing/sm_75 but not an RTX 20 card, so the reminder
-    # must stay away from it as well.
+def test_gtx16_also_gets_the_self_compiled_kernel_note() -> None:
+    # GTX 16-series shares Turing/sm_75 and has the same missing-kernel problem.
     gpu = GpuInfo(
         present=True,
         name="NVIDIA GeForce GTX 1660 SUPER",
@@ -74,20 +73,41 @@ def test_gtx16_shares_sm75_but_gets_no_rtx20_note() -> None:
         source="test",
     )
 
-    assert gpu.is_rtx20 is False
-    assert "自编译" not in evaluate(gpu).detail
+    assert gpu.needs_sm75_kernel is True
+    assert "自编译" in evaluate(gpu).detail
 
 
-def test_non_rtx20_architectures_get_no_note() -> None:
-    for cc, name in ((8.6, "RTX 3060"), (8.9, "RTX 4090"), (12.0, "RTX 5090")):
-        readiness = evaluate(
-            GpuInfo(
-                present=True,
-                name=name,
-                driver="580.97",
-                memory_mb=16384,
-                compute_cap=cc,
-                source="test",
-            )
+def test_non_turing_architectures_get_no_note() -> None:
+    for cc, name in (
+        (8.6, "RTX 2050"),
+        (8.6, "RTX 3060"),
+        (8.9, "RTX 4090"),
+        (12.0, "RTX 5090"),
+    ):
+        gpu = GpuInfo(
+            present=True,
+            name=name,
+            driver="580.97",
+            memory_mb=16384,
+            compute_cap=cc,
+            source="test",
         )
+        readiness = evaluate(gpu)
+        assert gpu.needs_sm75_kernel is False
         assert "自编译" not in readiness.detail
+
+
+def test_turing_with_enough_vram_is_still_warn() -> None:
+    gpu = GpuInfo(
+        present=True,
+        name="NVIDIA GeForce RTX 2080 Ti",
+        driver="580.97",
+        memory_mb=11264,
+        compute_cap=7.5,
+        source="test",
+    )
+
+    readiness = evaluate(gpu)
+
+    assert readiness.supported is True
+    assert readiness.level == "warn"

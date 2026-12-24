@@ -71,7 +71,7 @@
 - 模型训练、LoRA 训练、数据集管理
 - 云端账号、计费、远程 GPU
 - 视频剪辑时间线 / NLE
-- CPU 推理；Turing / A100 / H100 支持
+- CPU 推理；A100 / H100 支持；官方发布包含 `sm_75` 内核（RTX 20 / GTX 16 需自编译）
 - Linux / macOS 客户端
 
 已交付（0.7.0）：提示词助手。云端自定义 OpenAI 兼容端点 + 本地 llama.cpp 双通道，
@@ -120,10 +120,10 @@
 
 | 约束 | 内容 |
 |---|---|
-| 硬件 | 仅 `sm_86 / sm_89 / sm_120 / sm_121`；驱动支持 CUDA 12.8+ |
+| 硬件 | 仅 `sm_75 / sm_86 / sm_89 / sm_120 / sm_121`；驱动支持 CUDA 12.8+；`sm_75`（RTX 20 / GTX 16）需 tela 0.5.20+ 且自编译 75 内核，官方包不可一键安装 |
 | 输出 | 视频帧数 `1` 或 `17k+5`；宽高为 32 的倍数 |
 | 互斥 | 首/尾帧 与 `--ref` 图片/视频互斥；`--pins` 与首/尾帧互斥 |
-| 量化 | `w4a4` 与 `vae-video-dec=int4` 仅 Ada/Ampere；`nvfp4*`、`attn=fp4` 仅 Blackwell |
+| 量化 | `w4a4` 与 `vae-video-dec=int4` 仅 Ada/Ampere（`sm_86/89`），Blackwell 与 `sm_75` 均拦；`nvfp4*`、`attn=fp4` 仅 Blackwell |
 | 提示词 | 含对白/演唱建议使用 `<d>[语言] …</d>`；引用 `<Picture N>` 不得超出素材槽 |
 | 引擎 | 不自带模型；不自动下载权重；模型根只写 `$TELA_MODELS` |
 
@@ -1087,9 +1087,11 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 
 #### 6.8.6 失败诊断映射
 
-> **实现现状**：`app/diagnose.py` 有 **11 条**规则（`JOB_OOM`、`JOB_DISK_FULL`、`JOB_PERMISSION`、
-> `JOB_VAE_MISSING`、`JOB_TEXT_ENCODER_MISSING`、`JOB_MODEL_MISSING`、`JOB_GPU_UNSUPPORTED`、
-> `JOB_DRIVER_OLD`、`JOB_FFMPEG_MISSING`、`JOB_WEIGHTS_CORRUPT`、`JOB_BAD_ARGUMENT`）。
+> **实现现状**：`app/diagnose.py` 有 **17 条**规则（`JOB_OOM`、`JOB_DISK_FULL`、`JOB_PERMISSION`、
+> `JOB_VAE_MISSING`、`JOB_TEXT_ENCODER_MISSING`、`JOB_PATH_UNENCODABLE`、`JOB_STORYBOARD_SHOT_INVALID`、
+> `JOB_MODEL_MISSING`、`JOB_GPU_KERNEL_MISSING`、`JOB_GPU_UNSUPPORTED`、`JOB_DRIVER_OLD`、
+> `JOB_FFMPEG_MISSING`、`JOB_UNPRUNED_FEATURE`、`JOB_UNPRUNED_ENGINE`、`JOB_WEIGHTS_CORRUPT`、
+> `JOB_PROMPT_MISSING`、`JOB_BAD_ARGUMENT`）。
 > 下表最后一行「退出码非 0 且无匹配」是回退行为，不是独立规则。**没有**「内置 ffmpeg 修复」这个动作
 > （ffmpeg 不内置，提示文案是「把 ffmpeg.exe / ffprobe.exe 放进系统 PATH」）。
 
@@ -1097,7 +1099,7 @@ assign_to_job_object(proc)        # 失败仅告警，降级为 taskkill
 |---|---|---|
 | `out of memory` / `cudaErrorMemoryAllocation` | 显存不足 | 降低分辨率/帧数、切 6–12 GB 档、开 spark、减窗口 |
 | `no such file` + `diffusion_models` | 模型缺失 | 打开缺失模型下载 |
-| `no kernel image is available` | 架构不支持 | 检查 GPU 与量化组合 |
+| `no kernel image is available` | 引擎包缺少当前架构内核（`JOB_GPU_KERNEL_MISSING`） | RTX 20 / GTX 16 按 `-DCMAKE_CUDA_ARCHITECTURES=75` 自编译并导入 zip；其他卡检查引擎包与驱动 |
 | `CUDA driver version is insufficient` | 驱动过旧 | 打开 NVIDIA 驱动下载页 |
 | `ffmpeg` / `ffprobe` not found | 编码器缺失 | **提示把 ffmpeg 放进 PATH**（不内置） |
 | `safetensors` / `header` / `checksum` | 权重损坏 | 重新校验/下载 |

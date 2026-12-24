@@ -89,6 +89,21 @@ def test_blackwell_rejects_w4a4() -> None:
     assert "V15_BLACKWELL_QUANT" in _codes(issues)
 
 
+@pytest.mark.parametrize("quant", [{"dit": "w4a4"}, {"vae-video-dec": "int4"}])
+def test_turing_rejects_ada_only_quant(quant: dict) -> None:
+    hardware = {"gpu": {"present": True, "smArch": "sm_75"}, "driverCudaCeiling": "13.0"}
+    spec = _spec({"mode": "ref2va-swap", "quant": quant})
+    issues = validate_spec(spec, ValidationContext(hardware=hardware))
+    assert "V15_TURING_QUANT" in _codes(issues)
+
+
+def test_ampere_still_allows_ada_only_quant() -> None:
+    hardware = {"gpu": {"present": True, "smArch": "sm_86"}, "driverCudaCeiling": "13.0"}
+    spec = _spec({"mode": "ref2va-swap", "quant": {"dit": "w4a4", "vae-video-dec": "int4"}})
+    codes = _codes(validate_spec(spec, ValidationContext(hardware=hardware)))
+    assert "V15_TURING_QUANT" not in codes
+
+
 def test_non_blackwell_rejects_nvfp4() -> None:
     hardware = {"gpu": {"present": True, "smArch": "sm_89"}, "driverCudaCeiling": "13.5"}
     spec = _spec({"mode": "ref2va-swap", "quant": {"dit": "nvfp4"}})
@@ -312,6 +327,31 @@ def test_unsupported_gpu_arch_blocks(hardware: dict) -> None:
     # ``engine.version`` sent "定位字段" to a nonexistent selector.
     assert "field" not in issue
     assert issue["fix"]["route"] == "#/settings/diagnostics"
+
+
+def test_turing_sm75_is_supported() -> None:
+    hardware = {"gpu": {"present": True, "smArch": "sm_75"}, "driverCudaCeiling": "13.0"}
+    codes = _codes(validate_spec(_spec({"mode": "t2v"}), ValidationContext(hardware=hardware)))
+    assert "V01_GPU_ARCH" not in codes
+
+
+def test_turing_requires_engine_0_5_20() -> None:
+    hardware = {"gpu": {"present": True, "smArch": "sm_75"}, "driverCudaCeiling": "13.0"}
+    old = _codes(
+        validate_spec(
+            _spec({"mode": "t2v"}),
+            ValidationContext(hardware=hardware, engine_version="0.5.19"),
+        )
+    )
+    assert "V01_GPU_ENGINE_VERSION" in old
+
+    new = _codes(
+        validate_spec(
+            _spec({"mode": "t2v"}),
+            ValidationContext(hardware=hardware, engine_version="0.5.20"),
+        )
+    )
+    assert "V01_GPU_ENGINE_VERSION" not in new
 
 
 def test_driver_cuda_below_12_8_blocks() -> None:

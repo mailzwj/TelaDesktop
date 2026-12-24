@@ -125,10 +125,19 @@ RULES: tuple[Rule, ...] = (
         ),
     ),
     _rule(
+        "JOB_GPU_KERNEL_MISSING",
+        "引擎包缺少当前 GPU 的内核",
+        "当前 tela 引擎没有为你的 GPU 架构编译内核。RTX 20 / GTX 16（sm_75）需用 tela 源码按 "
+        "-DCMAKE_CUDA_ARCHITECTURES=75 自编译引擎，再在「设置 → 引擎」导入 zip；"
+        "30/40/50 系遇到同样报错时，请重新下载完整引擎包并检查显卡与驱动。",
+        ("no kernel image",),
+    ),
+    _rule(
         "JOB_GPU_UNSUPPORTED",
         "当前 GPU 架构不受支持",
-        "tela 只支持 sm_75 / sm_86 / sm_89 / sm_120 / sm_121（RTX 20/30/40/50）。A100、H100 会被直接拒绝。"
-        "20 系（sm_75）需使用按 -DCMAKE_CUDA_ARCHITECTURES=75 自编译的引擎，官方发布包不含 75 内核。",
+        "tela 只支持 sm_75 / sm_86 / sm_89 / sm_120 / sm_121（RTX 20/30/40/50；GTX 16 同属 sm_75）。"
+        "A100、H100 会被直接拒绝。sm_75 需使用 tela 0.5.20+，且官方发布包不含 75 内核，"
+        "需按 -DCMAKE_CUDA_ARCHITECTURES=75 自编译。",
         ("compute capability", "not supported", "unsupported gpu", "sm_arch"),
     ),
     _rule(

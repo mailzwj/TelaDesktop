@@ -500,6 +500,9 @@ class EngineManager:
         host = raw.get("host") or {}
         cache = raw.get("cache") or {}
         build = raw.get("build") or {}
+        kernel_image_ok = gpu.get("kernel_image_ok")
+        kernel_image_error = str(gpu.get("kernel_image_error") or "")
+        cuda_architectures = str(build.get("cuda_architectures") or "")
         runtime = gpu.get("runtime_version")
         runtime_text = ""
         if isinstance(runtime, int) and runtime > 0:
@@ -536,14 +539,23 @@ class EngineManager:
         ) and not missing_video_vae
         checks = []
 
-        gpu_ok = bool(gpu.get("ok")) and str(gpu.get("support") or "") in {"supported", "ok", ""}
+        gpu_ok = (
+            bool(gpu.get("ok"))
+            and str(gpu.get("support") or "") in {"supported", "ok", ""}
+            and kernel_image_ok is not False
+        )
+        gpu_detail = (
+            f"{gpu.get('name') or '未知'} · cc {gpu.get('cc')} · "
+            f"{round((gpu.get('vram_total_mb') or 0) / 1024)} GB"
+        )
+        if kernel_image_ok is False:
+            gpu_detail += " · 缺少当前架构的内核"
         checks.append(
             {
                 "id": "gpu",
                 "label": "GPU 与架构",
                 "status": "ok" if gpu_ok else "error",
-                "detail": f"{gpu.get('name') or '未知'} · cc {gpu.get('cc')} · "
-                f"{round((gpu.get('vram_total_mb') or 0) / 1024)} GB",
+                "detail": gpu_detail,
             }
         )
         # The archive is built against a specific CUDA toolkit (cu134 = 13.4,
@@ -609,7 +621,19 @@ class EngineManager:
                 }
             )
         if not gpu_ok:
-            issues.append({"code": "GPU_UNSUPPORTED", "severity": "error", "message": "GPU 架构不受支持"})
+            support = str(gpu.get("support") or "")
+            if support == "no_kernel_image" or kernel_image_ok is False:
+                issues.append(
+                    {
+                        "code": "GPU_KERNEL_MISSING",
+                        "severity": "error",
+                        "message": "当前引擎不含此 GPU 架构的内核；RTX 20 / GTX 16（sm_75）需使用自编译引擎",
+                    }
+                )
+            else:
+                issues.append(
+                    {"code": "GPU_UNSUPPORTED", "severity": "error", "message": "GPU 架构不受支持"}
+                )
         if not models_ok:
             issues.append(
                 {"code": "MODELS_MISSING", "severity": "warn", "message": "模型文件不完整，无法开始生成"}
@@ -633,6 +657,9 @@ class EngineManager:
                 "driverVersion": gpu.get("driver_version"),
                 "runtimeVersion": runtime_text,
                 "maxResidentBlocks": gpu.get("max_resident_blocks") or {},
+                "kernelImageOk": kernel_image_ok if isinstance(kernel_image_ok, bool) else None,
+                "kernelImageError": kernel_image_error,
+                "cudaArchitectures": cuda_architectures,
             },
             "models": {
                 "dir": models.get("dir"),

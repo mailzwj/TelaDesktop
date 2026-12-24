@@ -20,6 +20,16 @@ def test_unsupported_gpu() -> None:
     assert result["code"] == "JOB_GPU_UNSUPPORTED"
 
 
+def test_missing_kernel_image_is_reported() -> None:
+    result = diagnose(
+        1,
+        "tela: models\\qwen3vl\\kernels\\ops.cu:706: cudaGetLastError(): "
+        "no kernel image is available for execution on the device",
+    )
+    assert result["code"] == "JOB_GPU_KERNEL_MISSING"
+    assert "sm_75" in result["hint"] or "自编译" in result["hint"]
+
+
 def test_old_driver() -> None:
     result = diagnose(4, "CUDA driver version is insufficient for CUDA runtime version")
     assert result["code"] == "JOB_DRIVER_OLD"

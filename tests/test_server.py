@@ -73,6 +73,28 @@ def unsupported_hardware() -> dict:
     return data
 
 
+def turing_hardware() -> dict:
+    """An RTX 2060: supported, but the official engine package has no sm_75 kernel."""
+    data = fake_hardware()
+    data["gpu"].update(
+        {
+            "name": "NVIDIA GeForce RTX 2060",
+            "memoryMb": 6144,
+            "computeCap": 7.5,
+            "smArch": "sm_75",
+        }
+    )
+    data["driverCudaCeiling"] = "13.1"
+    data["readiness"] = {
+        "supported": True,
+        "level": "warn",
+        "title": "可以运行，但需自编译 sm_75 内核",
+        "detail": "NVIDIA GeForce RTX 2060 · 6 GB 显存 · 官方发布包不含 sm_75 内核，需自编译",
+        "reasons": [],
+    }
+    return data
+
+
 @pytest.fixture()
 def app_env(tmp_path: Path, monkeypatch, fake_probe):
     monkeypatch.setenv("TELA_DATA_DIR", str(tmp_path / "data"))
@@ -114,6 +136,29 @@ def blocked_env(tmp_path: Path, monkeypatch, fake_probe):
         service=service,
         token=TOKEN,
         port=8793,
+        jobs_root=tmp_path / "data" / "jobs",
+        library_root=tmp_path / "data" / "library",
+    )
+    with TestClient(create_app(ctx), client=LOOPBACK_CLIENT) as client:
+        yield client, ctx, tmp_path
+
+
+@pytest.fixture()
+def turing_env(tmp_path: Path, monkeypatch, fake_probe):
+    monkeypatch.setenv("TELA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(server_module, "collect_hardware", turing_hardware)
+
+    settings = SettingsStore(tmp_path / "config" / "settings.json")
+    engine = EngineManager(root=tmp_path / "engines" / "tela")
+    bus = EventBus()
+    service = EngineService(engine, bus)
+    ctx = AppContext(
+        settings=settings,
+        engine=engine,
+        bus=bus,
+        service=service,
+        token=TOKEN,
+        port=8794,
         jobs_root=tmp_path / "data" / "jobs",
         library_root=tmp_path / "data" / "library",
     )
@@ -472,6 +517,44 @@ def test_engine_install_refused_on_unsupported_gpu(blocked_env) -> None:
     assert client.get("/api/engine").json()["install"]["state"] == "idle"
     versions = tmp_path / "engines" / "tela" / "versions"
     assert not versions.exists() or list(versions.iterdir()) == []
+
+
+def test_engine_release_install_blocked_on_sm75(turing_env, monkeypatch) -> None:
+    """Official releases have no sm_75 kernel; do not spend the download on them."""
+    client, ctx, _tmp = turing_env
+    client.get("/")
+    called: list[str | None] = []
+    monkeypatch.setattr(
+        ctx.service,
+        "start_release",
+        lambda version=None: called.append(version) or {"state": "running"},
+    )
+
+    response = client.post("/api/engine/install", json={"version": "1.0.0"})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "ENGINE_SM75_KERNEL_REQUIRED"
+    assert "自编译" in error["message"] or "自编译" in error["detail"]
+    assert called == []
+    assert client.get("/api/engine").json()["install"]["state"] == "idle"
+
+
+def test_engine_zip_import_allowed_on_sm75(turing_env) -> None:
+    client, _ctx, tmp_path = turing_env
+    client.get("/")
+    zip_path = make_engine_zip(tmp_path / "tela-1.0.0.zip", "1.0.0")
+
+    response = client.post("/api/engine/install", json={"zipPath": str(zip_path)})
+    assert response.status_code == 200
+
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        state = client.get("/api/engine").json()["install"]
+        if state["state"] != "running":
+            break
+        time.sleep(0.05)
+
+    assert state["state"] == "succeeded", state
 
 
 def test_validate_does_not_report_ok_on_unsupported_gpu(blocked_env) -> None:

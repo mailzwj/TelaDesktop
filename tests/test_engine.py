@@ -178,8 +178,34 @@ def test_doctor_maps_the_0_5_22_shape(manager: EngineManager, tmp_path: Path, mo
     # Unrelated bundles also contain "video"/"image"; the H3 file must win.
     assert models["videoVaeDecFile"] == "minimax_h3_video_vae_fp16.safetensors"
     assert models["imageVae"] == "ostris_h3_image_vae_fp16.safetensors"
+    assert doctor["gpu"]["kernelImageOk"] is True
+    assert doctor["gpu"]["cudaArchitectures"] == "86,89,120"
     assert all(check["status"] == "ok" for check in doctor["checks"])
     assert doctor["issues"] == []
+
+
+def test_doctor_reports_missing_kernel_image(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.5.22.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["gpu"].update(
+        {
+            "ok": False,
+            "support": "no_kernel_image",
+            "kernel_image_ok": False,
+            "kernel_image_error": "no kernel image is available for execution on the device",
+        }
+    )
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    gpu_check = next(check for check in doctor["checks"] if check["id"] == "gpu")
+    assert gpu_check["status"] == "error"
+    assert doctor["gpu"]["kernelImageOk"] is False
+    assert any(issue["code"] == "GPU_KERNEL_MISSING" for issue in doctor["issues"])
 
 
 def test_doctor_flags_a_cu134_build_on_a_cu128_driver(

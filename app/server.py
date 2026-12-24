@@ -517,6 +517,7 @@ def _status_for(code: str) -> int:
         "JOB_BATCH_TOO_LARGE",
         "JOB_BATCH_INVALID",
         "ENGINE_GPU_UNSUPPORTED",
+        "ENGINE_SM75_KERNEL_REQUIRED",
         # Storyboard problems are all fixable by editing the board.
         "STORYBOARD_ID_INVALID",
         "STORYBOARD_TOO_LARGE",
@@ -2030,6 +2031,14 @@ def create_app(ctx: AppContext) -> FastAPI:
         # refused: the point of the gate is "this machine cannot run tela", and
         # letting the import through would only move the failure later.
         _assert_gpu_supported(ctx, "安装引擎")
+        if not payload.zipPath and _gpu_needs_sm75_kernel(ctx):
+            raise EngineError(
+                "ENGINE_SM75_KERNEL_REQUIRED",
+                "RTX 20 / GTX 16（sm_75）需要自编译引擎，无法一键安装或更新",
+                "官方 tela 发布包不含 sm_75 内核。请用 tela 源码按 "
+                "-DCMAKE_CUDA_ARCHITECTURES=75 编译引擎并打成 zip，再在「设置 → 引擎 → "
+                "导入 zip」加载；一键安装/更新已停用。",
+            )
         if payload.zipPath:
             zip_path = Path(payload.zipPath).expanduser()
             state = ctx.service.start_zip(str(zip_path), payload.expectedVersion)
@@ -4003,6 +4012,16 @@ def _gpu_supported(ctx: AppContext) -> bool | None:
     return level != "block"
 
 
+def _gpu_needs_sm75_kernel(ctx: AppContext) -> bool:
+    """True for Turing cards, whose official engine package lacks an sm_75 kernel."""
+    try:
+        state = ctx.hardware.get()
+    except Exception:  # pragma: no cover - hardware probing is best effort
+        return False
+    gpu = (state or {}).get("gpu") or {}
+    return str(gpu.get("smArch") or "") == "sm_75"
+
+
 def _assert_gpu_supported(ctx: AppContext, action: str) -> None:
     """Refuse work that can never succeed on this machine's GPU."""
     if _gpu_supported(ctx) is not False:
@@ -4013,7 +4032,7 @@ def _assert_gpu_supported(ctx: AppContext, action: str) -> None:
     raise EngineError(
         "ENGINE_GPU_UNSUPPORTED",
         f"当前 GPU 不在 tela 支持范围，无法{action}",
-        reasons or "仅支持 RTX 20/30/40/50（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）。",
+        reasons or "仅支持 RTX 20/30/40/50 与 GTX 16 系（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）。",
     )
 
 

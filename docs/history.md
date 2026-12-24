@@ -16,6 +16,20 @@
 
 ---
 
+## PR #18 合入与 Turing（`sm_75`）修复（2026-12-24）
+
+> 合入 PR #18（`feat/hardware: 支持 Turing sm_75`），并按其审查意见修复：
+> ① `no kernel image` 改走独立诊断 `JOB_GPU_KERNEL_MISSING`，引擎 doctor 映射
+> `gpu.kernelImageOk` / `cudaArchitectures`，缺内核时 issues 为 `GPU_KERNEL_MISSING`；
+> ② 提示条件从「RTX 20 型号名」改为全部 `sm_75`（RTX 20 / GTX 16 / Quadro RTX / T4），
+> 8 GB 以上的 `sm_75` 也标 `warn`；③ 官方包一键安装/更新在 `sm_75` 上返回
+> `400 ENGINE_SM75_KERNEL_REQUIRED`，只保留「导入 zip」；④ `sm_75` 上 `w4a4` /
+> `vae-video-dec=int4` 由 `V15_TURING_QUANT` 拦下；⑤ `sm_75` 配 tela `< 0.5.20` 报
+> `V01_GPU_ENGINE_VERSION`；⑥ 同步 README / features / usage / api / design 的旧口径。
+> 验证：`pytest` **1446 passed**；`tsc --noEmit` 通过；`pnpm build` 通过。
+
+---
+
 ## 0.17.1 MV 非常规路径与 ComfyUI 模型修复（2026-12-23）
 
 > 版本：`0.17.1`。`app/pathalias.py` 的安全判断从「纯 ASCII」收窄为

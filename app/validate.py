@@ -45,6 +45,7 @@ from .util import cuda_key, version_key
 MIN_CUDA = "12.8"
 SUPPORTED_SM = {"sm_75", "sm_86", "sm_89", "sm_120", "sm_121"}
 BLACKWELL = {"sm_120", "sm_121"}
+TURING_MIN_ENGINE = (0, 5, 20)
 SIX_SECTIONS = (
     "subject_definitions",
     "summary",
@@ -252,10 +253,24 @@ def _rule_gpu(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[st
             1,
             "block",
             "当前 GPU 不在 tela 支持范围",
-            hint="仅支持 RTX 20/30/40/50（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）。",
+            hint="仅支持 RTX 20/30/40/50 与 GTX 16 系（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）。",
             fix={"kind": "openSettings", "label": "查看硬件", "route": "#/settings/diagnostics"},
         )
         return
+    version = _engine_version_text(ctx)
+    if sm_arch == "sm_75" and version and version_key(version) < TURING_MIN_ENGINE:
+        _add(
+            issues,
+            "V01_GPU_ENGINE_VERSION",
+            1,
+            "block",
+            f"当前引擎 {version} 不支持 sm_75（Turing）",
+            hint=(
+                "升级 tela 到 0.5.20 及以上，或导入按 -DCMAKE_CUDA_ARCHITECTURES=75 "
+                "自编译的引擎。"
+            ),
+            fix={"kind": "openSettings", "label": "查看引擎", "route": "#/settings/engine"},
+        )
     ceiling = str(ctx.hardware.get("driverCudaCeiling") or "")
     if ceiling and cuda_key(ceiling) < cuda_key(MIN_CUDA):
         _add(
@@ -742,6 +757,19 @@ def _rule_quant_arch(spec: dict[str, Any], ctx: ValidationContext, issues: list[
                 fix={"kind": "set", "label": "改用 nvfp4", "value": "nvfp4"},
             )
         return
+    if sm_arch == "sm_75":
+        dit = str(quant.get("dit") or "").lower()
+        if dit == "w4a4" or str(quant.get("vae-video-dec") or "").lower() == "int4":
+            _add(
+                issues,
+                "V15_TURING_QUANT",
+                15,
+                "block",
+                "sm_75 不支持 w4a4 或 vae-video-dec=int4",
+                field="quant.dit",
+                hint="Turing 请使用 w4a8 / int8；w4a4 与 int4 解码仅 sm_86/89 支持。",
+                fix={"kind": "set", "label": "改用 w4a8", "value": "w4a8"},
+            )
     values = [str(value).lower() for value in quant.values()]
     if any(value.startswith("nvfp4") for value in values) or str(quant.get("attn") or "").lower() == "fp4":
         _add(
@@ -751,7 +779,7 @@ def _rule_quant_arch(spec: dict[str, Any], ctx: ValidationContext, issues: list[
             "block",
             f"{sm_arch} 不支持 NVFP4 / attn=fp4",
             field="quant.dit",
-            hint="NVFP4 仅 sm_120 / sm_121 可用；请改用 INT4 / INT8。",
+            hint="NVFP4 仅 sm_120 / sm_121 可用；请改用 w4a8 / int8（sm_75 不支持 w4a4 / int4 解码）。",
             fix={"kind": "set", "label": "改用 w4a8", "value": "w4a8"},
         )
 

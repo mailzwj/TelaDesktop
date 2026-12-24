@@ -222,6 +222,9 @@ export interface DoctorResult {
     driverVersion: number;
     runtimeVersion: string;
     maxResidentBlocks: Record<string, number>;
+    kernelImageOk?: boolean | null;
+    kernelImageError?: string;
+    cudaArchitectures?: string;
   };
   models?: DoctorModels;
   media?: { ffmpeg: boolean; ffprobe: boolean; version: string };

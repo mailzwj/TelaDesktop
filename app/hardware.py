@@ -35,10 +35,8 @@ _DRIVER_CUDA_FLOOR = [
 ]
 
 _MIN_CUDA = "12.8"
-# RTX 20 系（Turing、sm_75）型号：RTX 2050 / 2060 / 2070 / 2080 及其 SUPER / Ti 变体。
-_RTX20_RE = re.compile(r"RTX\s*20\d0", re.IGNORECASE)
 _SUPPORTED_CC = {
-    7.5: "sm_75",
+    7.5: "sm_75",  # Turing: RTX 20 / GTX 16 / Quadro RTX / T4
     8.6: "sm_86",
     8.9: "sm_89",
     12.0: "sm_120",
@@ -64,15 +62,13 @@ class GpuInfo:
         return _SUPPORTED_CC.get(round(self.compute_cap, 1))
 
     @property
-    def is_rtx20(self) -> bool:
-        """Detected card is an RTX 20-series (Turing) GPU.
+    def needs_sm75_kernel(self) -> bool:
+        """Detected card is Turing (sm_75): RTX 20, GTX 16, Quadro RTX or T4.
 
-        Only these get the "official build has no sm_75 kernel" reminder.
-        sm_75 also covers GTX 16-series, which keeps the plain note-free path.
+        Official tela releases do not ship an sm_75 fatbin, so these cards need
+        a self-compiled engine even though the architecture is supported.
         """
-        if self.sm_arch != "sm_75":
-            return False
-        return _RTX20_RE.search(self.name or "") is not None
+        return self.sm_arch == "sm_75"
 
 
 @dataclass
@@ -278,7 +274,7 @@ def evaluate(gpu: GpuInfo, ceiling: str | None = None) -> Readiness:
             supported=False,
             level="block",
             title="未检测到 NVIDIA 显卡",
-            detail="tela 只支持 NVIDIA RTX 20 / 30 / 40 / 50 系列，无法在 CPU 或其他显卡上运行。",
+            detail="tela 只支持 NVIDIA RTX 20 / 30 / 40 / 50 系列与 GTX 16 系，无法在 CPU 或其他显卡上运行。",
             reasons=["未找到 nvidia-smi 或 NVIDIA 驱动"],
         )
 
@@ -294,17 +290,16 @@ def evaluate(gpu: GpuInfo, ceiling: str | None = None) -> Readiness:
             supported=False,
             level="block",
             title="当前硬件不在 tela 支持范围",
-            detail="；".join(reasons) + "。请升级驱动或更换受支持的 RTX 显卡。",
+            detail="；".join(reasons) + "。请升级驱动或更换受支持的 RTX / GTX 16 系显卡。",
             reasons=reasons,
         )
 
     detail = f"{gpu.name} · {gpu.memory_mb / 1024:.0f} GB 显存 · 驱动 {gpu.driver}"
     if ceiling:
         detail += f" · 驱动支持 CUDA {ceiling}"
-    if gpu.is_rtx20:
+    if gpu.needs_sm75_kernel:
         # tela 引擎从 0.5.20 起支持 Turing，但官方发布包只含
-        # sm_86 / sm_89 / sm_120 的 fatbin；20 系必须用自编译内核。
-        # 只在检测到 RTX 20 系时提示，其他架构保持原有文案。
+        # sm_86 / sm_89 / sm_120 的 fatbin；所有 sm_75 卡都必须用自编译内核。
         detail += (
             "；tela 引擎虽已支持 sm_75，但官方发布包不含 sm_75 内核，"
             "需用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75 自编译引擎"
@@ -315,6 +310,14 @@ def evaluate(gpu: GpuInfo, ceiling: str | None = None) -> Readiness:
             level="warn",
             title="可以运行，但显存偏小",
             detail=detail + "；建议使用 INT4 权重与 6/8 GB 显存档位。",
+            reasons=[],
+        )
+    if gpu.needs_sm75_kernel:
+        return Readiness(
+            supported=True,
+            level="warn",
+            title="可以运行，但需自编译 sm_75 内核",
+            detail=detail,
             reasons=[],
         )
     return Readiness(

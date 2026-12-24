@@ -728,10 +728,13 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 - 解压后的文件移动遇到杀毒软件 / 索引服务短暂占用时会自动重试；
   若持续失败，当前版本不受影响，安装包仍在缓存中，可直接重试。
 - 外部链接引擎（`--engine-dir`）标记为 `source=linked`，只读，禁用安装 / 删除。
-- **硬件不支持时不下载**：GPU 不在支持范围（如 sm_75 的 RTX 20 系）时，
+- **硬件不支持时不下载**：GPU 不在支持范围（如 A100 / H100）时，
   设置 → 引擎 的「一键安装 / 导入 zip / 更新」会直接禁用，后端也返回
   `400 ENGINE_GPU_UNSUPPORTED`——装了也出不了片，不浪费 600 MB 流量。
-  换到 RTX 30/40/50 后重新打开该页即可安装。
+  换到受支持的 RTX / GTX 16 系显卡后重新打开该页即可安装。
+- **`sm_75` 不下载官方包**：RTX 20 / GTX 16（Turing）本身受支持，但官方发布包不含
+  `sm_75` 内核，因此「一键安装 / 更新」后端返回 `400 ENGINE_SM75_KERNEL_REQUIRED`，
+  界面按钮禁用；只有「导入 zip」可用于加载自编译引擎。
 - 有任务运行时，安装 / 切换 / 回滚 / 校验 / 删除都会返回 `409 ENGINE_BUSY`。
 
 ### 推荐引擎 0.5.22（`0.11.0` 起）
@@ -760,10 +763,11 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   扫描，也不新增文件；需要「干净」成品时可以手动用 `--metadata none` 在应用外重跑。
 - **显存账本更保守**：0.5.22 在 Windows 上会预留 WDDM 开销，同分辨率下可用的显存比 0.5.18
   少一点。如果某个尺寸在新引擎上提示显存不足，下调一档分辨率或 `--vram-budget` 再试。
-- **Turing（`sm_75`）已放开**：引擎自 0.5.22 起支持 Turing（RTX 20 / GTX 16 系），本应用的硬件门槛
-  也已把 `sm_75` 纳入白名单。但官方发布包只带 `sm_86 / 89 / 120 / 121` 内核，20 系需要用 tela
-  源码按 `-DCMAKE_CUDA_ARCHITECTURES=75` 自行编译引擎，再通过「导入 zip」加载；否则出片会报
-  `no kernel image is available for execution on the device`。
+- **Turing（`sm_75`）已放开**：引擎自 **0.5.20** 起支持 Turing（RTX 20 / GTX 16 系），本应用的硬件门槛
+  也已把 `sm_75` 纳入白名单（引擎更旧时校验报 `V01_GPU_ENGINE_VERSION`）。但官方发布包只带
+  `sm_86 / 89 / 120` 内核，所有 `sm_75` 卡都需要用 tela 源码按 `-DCMAKE_CUDA_ARCHITECTURES=75`
+  自行编译引擎，再通过「导入 zip」加载；否则出片会报
+  `no kernel image is available for execution on the device`（诊断规则 `JOB_GPU_KERNEL_MISSING`）。
 
 ### SelfLift 潜空间放大（tela 0.5.20+）
 
@@ -1077,9 +1081,9 @@ curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://1
 - 镜像与代理**不走** `HF_ENDPOINT` / `HF_TOKEN` / `NO_PROXY` 环境变量：镜像由
   `download.mirror` 映射到 endpoint，代理由 `download.proxy` 注入，均只作用于下载器与
   tela 子进程。
-- 不支持硬件的启动阻断（例如 RTX 20 系）：阻断与支持范围解释有自动化测试覆盖，
-  引擎安装/更新也会在下载前被拒绝（`ENGINE_GPU_UNSUPPORTED`）；但「真实 sm_75 机器上
-  不出现裸 CUDA 报错」只由应用层入队校验保证，**未在真实硬件上验证**。
+- 不支持硬件的启动阻断（例如 A100 / H100）：阻断与支持范围解释有自动化测试覆盖，
+  引擎安装/更新也会在下载前被拒绝（`ENGINE_GPU_UNSUPPORTED`）。`sm_75` 已受支持且可导入
+  自编译引擎，但本机没有该硬件，**未在真实 sm_75 机器上验证**。
 - 真实 tela 在管道（非 TTY）下只有加 `--preview on` 才输出进度；一次 73 帧 / 4 步的作业
   前 ~14 秒全在编码提示词与加载权重，**只有阶段可显示**，不要为「有百分比」而伪造进度。
 - `tela doctor --json` 的 `models.dir` 可能与应用注入的 `TELA_MODELS` 不同；

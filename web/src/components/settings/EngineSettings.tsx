@@ -26,7 +26,7 @@ import { useMemo, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import type { Bootstrap, EngineCheck, EngineState, EngineVersion, InstallState } from "../../lib/types";
 import { bytes, compareVersion, dateTime, relativeTime } from "../../lib/format";
-import { isRtx20 } from "../../lib/gpu";
+import { needsSm75Kernel } from "../../lib/gpu";
 import { settingsHash } from "../../lib/router";
 import { resolveInstall, useLiveStore } from "../../stores/live";
 import { toast } from "../../stores/toasts";
@@ -212,6 +212,9 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
   // ~600 MB engine for it only wastes bandwidth. The backend refuses too
   // (``ENGINE_GPU_UNSUPPORTED``); this is the same rule, up front.
   const gpuBlocked = !bootstrap.hardware.readiness.supported;
+  // Turing cards are supported, but official releases have no sm_75 kernel.
+  // Importing a self-compiled zip is the only useful install path on them.
+  const sm75KernelRequired = needsSm75Kernel(bootstrap.hardware.gpu);
   const gpuReason =
     bootstrap.hardware.readiness.reasons[0] ||
     bootstrap.hardware.readiness.detail ||
@@ -223,7 +226,12 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
     run: () => (hasEngine ? check.mutate() : installRelease.mutate(undefined)),
     loading: primaryBusy,
     // Checking for updates is still allowed: it is a read-only GitHub call.
-    disabled: !hasEngine && gpuBlocked,
+    disabled: !hasEngine && (gpuBlocked || sm75KernelRequired),
+    title: gpuBlocked
+      ? "当前 GPU 不在 tela 支持范围"
+      : sm75KernelRequired
+        ? "sm_75 请导入自编译引擎"
+        : undefined,
   };
 
   return (
@@ -251,17 +259,18 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
             </Button>
           }
         >
-          {gpuReason} 下载引擎也无法出片，因此安装与更新已被禁用；更换到 RTX 20/30/40/50 后可在此重新安装。
+          {gpuReason} 下载引擎也无法出片，因此安装与更新已被禁用；更换到 RTX 20/30/40/50 或 GTX 16 系后可在此重新安装。
         </InlineAlert>
       )}
 
       {!gpuBlocked &&
         !engine.external &&
-        isRtx20(bootstrap.hardware.gpu) && (
-          <InlineAlert tone="warn" title="20 系（sm_75）需要自编译内核">
-            tela 引擎已支持 sm_75，但官方发布包只带 sm_86 / 89 / 120 内核，一键安装的版本在
-            20 系上会报 no kernel image。请用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75
-            编译引擎，再用下方「导入 zip」加载自编译目录打成的包，然后切换过去。
+        sm75KernelRequired && (
+          <InlineAlert tone="warn" title="Turing（sm_75）需要自编译内核">
+            tela 引擎已支持 sm_75，但官方发布包只带 sm_86 / 89 / 120 内核，一键安装/更新在
+            RTX 20 / GTX 16 上会报 no kernel image，因此已停用。请用 tela 源码按
+            -DCMAKE_CUDA_ARCHITECTURES=75 编译引擎，再用下方「导入 zip」加载自编译目录打成的包，
+            然后切换过去。
           </InlineAlert>
         )}
 
@@ -364,10 +373,18 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
                       icon={primaryAction.icon}
                       onClick={primaryAction.run}
                       loading={primaryAction.loading}
+                      disabled={primaryAction.disabled}
+                      title={primaryAction.title}
                     >
                       {primaryAction.label}
                     </Button>
-                    <Button variant="secondary" icon={<FileArchive size={14} />} onClick={() => void pickZip()} loading={installZip.isPending}>
+                    <Button
+                      variant="secondary"
+                      icon={<FileArchive size={14} />}
+                      onClick={() => void pickZip()}
+                      loading={installZip.isPending}
+                      disabled={!engine.installable || gpuBlocked}
+                    >
                       导入 zip
                     </Button>
                   </div>
@@ -437,7 +454,7 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
                 onClick={primaryAction.run}
                 loading={primaryAction.loading}
                 disabled={primaryAction.disabled}
-                title={primaryAction.disabled ? "当前 GPU 不在 tela 支持范围" : undefined}
+                title={primaryAction.title}
               >
                 {primaryAction.label}
               </Button>
@@ -496,10 +513,18 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
                       variant="primary"
                       size="sm"
                       icon={<ArrowDownToLine size={14} />}
-                      disabled={!engine.installable || Boolean(install.busy) || gpuBlocked}
+                      disabled={
+                        !engine.installable || Boolean(install.busy) || gpuBlocked || sm75KernelRequired
+                      }
                       onClick={() => installRelease.mutate(latest)}
                       loading={installRelease.isPending}
-                      title={gpuBlocked ? "当前 GPU 不在 tela 支持范围" : undefined}
+                      title={
+                        gpuBlocked
+                          ? "当前 GPU 不在 tela 支持范围"
+                          : sm75KernelRequired
+                            ? "sm_75 请导入自编译引擎"
+                            : undefined
+                      }
                     >
                       更新到 {latest}
                     </Button>
@@ -532,7 +557,7 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
                   onClick={primaryAction.run}
                   loading={primaryAction.loading}
                   disabled={primaryAction.disabled}
-                  title={primaryAction.disabled ? "当前 GPU 不在 tela 支持范围" : undefined}
+                  title={primaryAction.title}
                 >
                   {primaryAction.label}
                 </Button>
@@ -678,8 +703,14 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
               <Button
                 variant="primary"
                 icon={<ArrowDownToLine size={14} />}
-                disabled={gpuBlocked}
-                title={gpuBlocked ? "当前 GPU 不在 tela 支持范围" : undefined}
+                disabled={gpuBlocked || sm75KernelRequired}
+                title={
+                  gpuBlocked
+                    ? "当前 GPU 不在 tela 支持范围"
+                    : sm75KernelRequired
+                      ? "sm_75 请导入自编译引擎"
+                      : undefined
+                }
                 onClick={() => {
                   setNotesOpen(false);
                   installRelease.mutate(checkResult.latest);

@@ -187,7 +187,7 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | 404 | `ENGINE_NOT_FOUND`、`ENGINE_NO_BACKUP`、`ENGINE_ZIP_MISSING`、`DRAFT_NOT_FOUND`、`JOB_NOT_FOUND`、`LIBRARY_NOT_FOUND`、`PRESET_NOT_FOUND`、`QUEUE_EMPTY`、`STORYBOARD_NOT_FOUND` |
 | 502 | `ENGINE_OFFLINE`、`ENGINE_RATE_LIMIT`、`ENGINE_DOWNLOAD_FAILED`、`ENGINE_UPDATE_FAILED`、`ENGINE_ASSET_MISSING`、`ENGINE_SMOKE_FAILED`、`DOCTOR_PARSE_FAILED` |
 | 422 | `VALIDATION`（请求体不合法） |
-| 400 | 其他业务错误，含 `ENGINE_LINKED`、`ENGINE_IN_USE`、`ENGINE_HASH_MISMATCH`、`ENGINE_GPU_UNSUPPORTED`、`STORYBOARD_ID_INVALID`、`STORYBOARD_TOO_LARGE`、`STORYBOARD_SPEC_INVALID`、`STORYBOARD_EMPTY`、`STORYBOARD_IMPORT_INVALID`、`STORYBOARD_IMPORT_EMPTY`、`JOB_STORYBOARD_UNSUPPORTED` |
+| 400 | 其他业务错误，含 `ENGINE_LINKED`、`ENGINE_IN_USE`、`ENGINE_HASH_MISMATCH`、`ENGINE_GPU_UNSUPPORTED`、`ENGINE_SM75_KERNEL_REQUIRED`、`STORYBOARD_ID_INVALID`、`STORYBOARD_TOO_LARGE`、`STORYBOARD_SPEC_INVALID`、`STORYBOARD_EMPTY`、`STORYBOARD_IMPORT_INVALID`、`STORYBOARD_IMPORT_EMPTY`、`JOB_STORYBOARD_UNSUPPORTED` |
 
 鉴权与网关层另有一套，中间件直接返回，但状态码同样取自 `_status_for()`
 （不是另写一份数字，所以这张表和实现不会分叉）：
@@ -294,7 +294,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | GET | `/api/health` | 存活检查（唯一免鉴权端点）：`ok`、`version`、`pid`、`port`、`uptimeS`、`dev` |
 | GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`deps`、`depInstall`、`settings`、`doctor`、`firstRun`、`access`、`features`。`access` 是访问状态摘要（不含口令明文，见 §1.2） |
 | GET | `/api/system/hardware` | 硬件检测；`?refresh=1` 强制刷新 |
-| GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖 |
+| GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖。`gpu.kernelImageOk` / `gpu.cudaArchitectures` 反映引擎包是否含当前架构内核与构建架构；缺内核时 issues 为 `GPU_KERNEL_MISSING`（不是 `GPU_UNSUPPORTED`） |
 | GET | `/api/system/ports?port=` | 端口占用探测：`{ port, free, inUse }` |
 | GET | `/api/system/access` | 访问状态：`{ bindHost, port, loopback, wildcard, lanUrls, localUrl, secretRequired, secretSet, secretMandatory, secretSource, secretVisible, secret }`。字段含义见 §1.2 的「访问状态契约」。`secret` 只对本机来源或过了口令门的请求返回，否则为 `null` |
 | POST | `/api/system/open-external` | 用默认浏览器打开 `{ url }`，仅允许 http(s) |
@@ -341,9 +341,12 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
   `409 ENGINE_BUSY`，避免切换引擎打断渲染。
 - 外部链接引擎（`--engine-dir` / `TELA_ENGINE_DIR`）标记 `source=linked`，只读；
   安装与删除返回 `ENGINE_LINKED`。
-- **硬件不支持时不安装**：`readiness.level == "block"`（例如 sm_75 的 RTX 20 系）时，
+- **硬件不支持时不安装**：`readiness.level == "block"`（例如 A100 / H100）时，
   `install` 在选源之前就返回 `400 ENGINE_GPU_UNSUPPORTED`，`detail` 里带上判定原因；
   `{ zipPath }` 的本地导入同样被拒绝。`check` 不受影响（只读的 GitHub 调用）。
+- **`sm_75` 不安装官方包**：RTX 20 / GTX 16（Turing）的 `readiness.supported == true`，但官方
+  Release 不含 `sm_75` 内核，因此 `{ version }` 这条路径返回 `400 ENGINE_SM75_KERNEL_REQUIRED`；
+  `{ zipPath }` 的本地导入**仍被允许**，用于加载自编译的引擎。`check` 同样不受影响。
 - 安装是后台线程 + SSE 推送，HTTP 请求立即返回 `{ install }`。
 
 ### 3.1 运行时依赖（llama.cpp / audio.cpp / FFmpeg）
@@ -697,8 +700,9 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 GPU 控件，它只给 `fix.route` 跳到 `#/settings/diagnostics`。
 
 `estimate` 的 `level`（`ok` / `tight` / `block`）只按显存上限分级，但**硬件不支持时一律降为
-`block`** 并追加一条说明性 `note`：sm_75 这类显卡显存够也不会报 `ok`，否则界面会读成
-「差一点就能跑」。
+`block`** 并追加一条说明性 `note`，否则界面会读成「差一点就能跑」。`sm_75` 现在是受支持架构
+（`V01_GPU_ARCH` 不再拦它），但它是 `warn` 而不是 `ok`，因为官方包需要自编译 75 内核；引擎小于
+0.5.20 时校验另报 `V01_GPU_ENGINE_VERSION`。
 
 `POST /api/validate` 额外返回 `downloads`（清单计划，M3）：`modelIds` 是当前 spec 需要的模型
 （每角色取一个候选，已选 checkpoint 视为满足），`missing` / `missingRequired` 列出磁盘上还没有的文件

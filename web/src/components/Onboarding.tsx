@@ -26,7 +26,7 @@ import { useAccessInfo } from "../lib/access";
 import { useDeps } from "../lib/queries";
 import type { Bootstrap, DepInfo } from "../lib/types";
 import { gb } from "../lib/format";
-import { isRtx20 } from "../lib/gpu";
+import { needsSm75Kernel } from "../lib/gpu";
 import { toast } from "../stores/toasts";
 import { useUiStore } from "../stores/ui";
 import { PathPicker } from "./PathPicker";
@@ -188,12 +188,14 @@ export function Onboarding({
               </>
             ) : bootstrap.hardware.readiness.supported ? (
               <InlineAlert tone="warn" title="可以继续完成向导">
-                引擎缺失不影响路径设置与诊断。进入主界面后可在 设置 → 引擎 安装。
+                {needsSm75Kernel(bootstrap.hardware.gpu)
+                  ? "引擎缺失不影响路径设置与诊断。sm_75 无法一键安装官方包，进入主界面后在 设置 → 引擎 用「导入 zip」加载自编译引擎。"
+                  : "引擎缺失不影响路径设置与诊断。进入主界面后可在 设置 → 引擎 安装。"}
               </InlineAlert>
             ) : (
               <InlineAlert tone="danger" title="当前硬件不支持 tela，安装引擎也无法出片">
                 {bootstrap.hardware.readiness.reasons[0] || bootstrap.hardware.readiness.detail} 设置 → 引擎 的下载与导入已停用；
-                更换到 RTX 20/30/40/50 后可重新安装。
+                更换到 RTX 20/30/40/50 或 GTX 16 系后可重新安装。
               </InlineAlert>
             )}
           </div>
@@ -531,14 +533,14 @@ function HardwareStep({ bootstrap }: { bootstrap: Bootstrap }) {
 
       <div className="wizard-note">
         <PackageCheck size={15} />
-        <span>tela 需要 CUDA 12.8+ 驱动与受支持的 GPU（sm_75 / 86 / 89 / 120 / 121）。</span>
+        <span>tela 需要 CUDA 12.8+ 驱动与受支持的 GPU（sm_75 / 86 / 89 / 120 / 121；sm_75 含 RTX 20 / GTX 16）。</span>
       </div>
 
-      {readiness.supported && isRtx20(hardware.gpu) && (
-        <InlineAlert tone="warn" title="20 系（sm_75）需要自编译引擎内核">
+      {readiness.supported && needsSm75Kernel(hardware.gpu) && (
+        <InlineAlert tone="warn" title="Turing（sm_75）需要自编译引擎内核">
           tela 引擎虽已支持 sm_75，但官方发布包只带 sm_86 / 89 / 120 内核，直接安装会报
-          no kernel image。请用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75 自行编译引擎，
-          再在「设置 → 引擎」里导入该版本。
+          no kernel image。若使用官方发布包，请用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75
+          自行编译引擎，再在「设置 → 引擎」里导入该版本。RTX 20 / GTX 16 同属 sm_75。
         </InlineAlert>
       )}
     </div>
