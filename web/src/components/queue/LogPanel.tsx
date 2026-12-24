@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, ChevronRight, Copy, Download, Terminal } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Copy, Download, Play, Terminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { exportCommandScript } from "../../lib/exportCommand";
@@ -153,12 +153,19 @@ export function ArtifactList({
   onReveal?: () => void;
 }) {
   const [broken, setBroken] = useState<Record<string, boolean>>({});
+  const [audition, setAudition] = useState<string | null>(null);
   if (artifacts.length === 0) return <p className="muted small">没有产物文件。</p>;
   return (
     <ul className="artifact-list">
       {artifacts.map((item) => {
         const isImage = item.kind === "image" || /\.(png|jpe?g|webp|gif|bmp)$/i.test(item.path);
         const isVideo = !isImage && /\.(mp4|webm|mov|m4v|mkv)$/i.test(item.path);
+        const isAudio =
+          !isImage &&
+          !isVideo &&
+          (item.kind.toLowerCase() === "audio" ||
+            /\.(wav|mp3|flac|m4a|aac|ogg|opus)$/i.test(item.path));
+        const auditioning = isAudio && audition === item.path;
         return (
           <li key={item.path} className="artifact-row">
             <span className="badge badge-neutral">{item.kind}</span>
@@ -167,6 +174,16 @@ export function ArtifactList({
             </span>
             <span className="muted small">{bytes(item.sizeBytes)}</span>
             <CopyButton value={item.path} label="路径" />
+            {isAudio && !broken[item.path] && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Play size={12} />}
+                onClick={() => setAudition(auditioning ? null : item.path)}
+              >
+                {auditioning ? "收起" : "试听"}
+              </Button>
+            )}
             {onReveal && (
               <Button variant="ghost" size="sm" onClick={onReveal}>
                 定位
@@ -199,8 +216,27 @@ export function ArtifactList({
                 )}
               </div>
             )}
+            {auditioning && !broken[item.path] && (
+              <div className="artifact-preview artifact-preview-audio">
+                <audio
+                  controls
+                  autoPlay
+                  controlsList="nodownload"
+                  preload="metadata"
+                  src={api.mediaUrl(item.path)}
+                  onError={() => {
+                    setBroken((prev) => ({ ...prev, [item.path]: true }));
+                    setAudition(null);
+                  }}
+                >
+                  无法在应用内试听，请用系统播放器打开。
+                </audio>
+              </div>
+            )}
             {broken[item.path] && (
-              <p className="muted small">无法在应用内预览，请用系统播放器打开。</p>
+              <p className="muted small">
+                {isAudio ? "无法在应用内试听" : "无法在应用内预览"}，请用系统播放器打开。
+              </p>
             )}
           </li>
         );

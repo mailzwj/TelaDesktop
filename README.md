@@ -48,8 +48,8 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 - **专业工具页**：故事板编辑器、提示词助手（云端 / 本地 llama.cpp，含素材理解）、RefMod 构建器、
   配音（`--dub`）、局部重绘 / FaceFix，各有整页编辑器。
 - **音频**：`#/audio/asr` 语音识别（音频 / 视频抽取 → 纯文本或 SRT，Qwen3-ASR + ForcedAligner）、
-  `#/audio/clone` 音色克隆（参考音色 + 最多 1000 字 → WAV，可切换 `audio_models/tts` 下的
-  IndexTTS2.5 / CosyVoice3 等模型）；模型位于 `{TELA_MODELS}/audio_models/`，产物隔离在
+  `#/audio/clone` 音色克隆（参考音色 + 参考内容（可一键 ASR 提取）+ 最多 1000 字目标文本 → WAV，可切换
+  `audio_models/tts` 下的 IndexTTS2.5 / CosyVoice3 / F5-TTS 等模型）；模型位于 `{TELA_MODELS}/audio_models/`，产物隔离在
   `{TELA_OUTPUT_DIR}/audio/{asr,clone}/`。
 - **平台化**：`tela serve` 控制台、客户端自更新、三套皮肤（夜幕 / 晨曦 / 霓虹）、诊断包、
   Windows 通知与任务栏进度。
@@ -439,7 +439,7 @@ AdaLN 投影成 rank-8，不增加运行时显存。选择 checkpoint 时应用�
 | ✅ | AI 优化输出语言：H3 / 配音 / FaceFix 均可选中 / English，设置里可保存默认值，`meta.outputLanguage` 回显 |
 | ✅ | 运行时依赖：首次向导与设置页检测 llama.cpp / audio.cpp / FFmpeg，全局已装直接复用，未装可一键安装到应用目录；audio.cpp 支持指定本地目录 / `audiocpp_cli.exe` |
 | ✅ | 音频 · 语音识别（`#/audio/asr`）：选择音频或视频（视频先经 FFmpeg 提取 16 kHz 音轨），用 audio.cpp 的 Qwen3-ASR 转写；支持纯文本与 SRT 字幕（Qwen3-ForcedAligner 词级时间轴），SRT 需显式选择语言 |
-| ✅ | 音频 · 音色克隆（`#/audio/clone`）：参考音色 + 最多 1000 字目标文本，从 `audio_models/tts/` 检测并切换 TTS 模型（IndexTTS2.5 / CosyVoice3 等，语言随模型更新），分段合成并输出 WAV 到 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/` 与任务产物 |
+| ✅ | 音频 · 音色克隆（`#/audio/clone`）：参考音色 + 参考内容（可一键用 ASR 提取）+ 最多 1000 字目标文本，从 `audio_models/tts/` 检测并切换 TTS 模型（IndexTTS2.5 / CosyVoice3 / F5-TTS 等，语言随模型更新），分段合成并输出 WAV 到 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/` 与任务产物 |
 | ✅ | RefMod：`#/tools/refmod` 三步构建向导（参考 → 概念/保留度 → 预检），已有列表支持重命名 / 回收站 / 定位；生成页可挂载多个 RefMod（strength / copies） |
 | ✅ | RefMod 批量创建（一图一任务，最多 50）与外部 `.safetensors` 导入（校验 `refmod_meta`，同名可覆盖） |
 | ✅ | 局部重绘 / FaceFix（`#/tools/inpaint`）：图片 / 视频画布（跟随画布几何）、遮罩导入与 `invert/grow/feather`、`denoise` / `diff-diffusion`、FaceFix、原音轨保留、结果对比；规则 `V34`。**未做**：画刷绘制、逐帧视频遮罩、latent 画布 UI |

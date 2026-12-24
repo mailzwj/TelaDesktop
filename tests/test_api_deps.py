@@ -218,9 +218,11 @@ def test_audio_clone_forwards_selected_model(api, monkeypatch) -> None:
             "text": "你好",
             "language": "ko",
             "model": "CosyVoice3-GGUF",
+            "referenceText": "参考音频的文字",
         },
     )
     assert response.status_code == 200
     assert response.json()["job"]["id"] == "clone-model-test"
     assert captured["model"] == "CosyVoice3-GGUF"
     assert captured["language"] == "ko"
+    assert captured["reference_text"] == "参考音频的文字"

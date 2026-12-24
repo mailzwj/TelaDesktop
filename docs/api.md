@@ -389,7 +389,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | --- | --- | --- |
 | GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态（`models.clones` 列出全部音色克隆模型）、`renderBusy` / `serveRunning` |
 | POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto` |
-| POST | `/api/audio/clone` | `{ referencePath, text ≤ 1000 字, language, title?, seed?, model? }` → `{ job }`；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
+| POST | `/api/audio/clone` | `{ referencePath, referenceText? ≤ 1000 字, text ≤ 1000 字, language, title?, seed?, model? }` → `{ job }`；`referenceText` 是参考音频里说的文字，存在时通过 `--reference-text` 交给模型（F5-TTS / Qwen3 TTS / CosyVoice3 会使用，IndexTTS2 忽略）；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
 | GET | `/api/audio/jobs/{job_id}/files/{name}` | 读取本任务产物：`source.wav` / `reference.wav` / `transcript.txt` / `transcript.srt` / `output.wav` / `meta.json`；仅允许白名单文件名，未知任务或非音频任务 404 |
 | POST | `/api/audio/jobs/{job_id}/save` | `{ name, path }`：把指定产物复制到用户通过原生保存对话框选择的位置（WebView2 不触发 `<a download>`）；缺扩展名时补上产物扩展名，返回 `{ ok, path, sizeBytes }` |
 
@@ -404,9 +404,13 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 时交给 audio.cpp 自动识别，语言回退到 IndexTTS 的集合）。只列出任务包含 `clone` 的模型；
 `/api/audio/status` 用 `models.clones` 返回全部可选模型，`models.clone` 保留为默认模型
 （优先 `IndexTTS2.5-GGUF`），每个模型另带 `requestOptions` / `supportsLanguage` /
-`supportsSeed`。命令行只传模型声明支持的参数：`interval_silence_ms`、`--language`、
-`--seed` 在模型不支持时省略；CosyVoice3 语言由模型自行识别，任务按 `language: auto`
-记录。无规格的旧模型继续按 IndexTTS2 兼容模式处理。
+`supportsSeed` / `requiresReferenceText`（模型在 `options.request` 中把 `reference_text`
+标为 `required` 时为 true，例如 F5-TTS）。命令行只传模型声明支持的参数：
+`interval_silence_ms`、`--language`、`--seed` 在模型不支持时省略；`--reference-text`
+在任务带有非空 `referenceText` 时传入。VoxCPM2 会先探测参考音频时长，并按 16 kHz
+`AudioVAE` 编码容量追加 `--session-option voxcpm2.audiovae_encoder_sample_capacity=<对齐到 640 的样本数>`，
+避免超过默认 15 秒的参考音频在模型内部失败。CosyVoice3 语言由模型自行识别，任务按
+`language: auto` 记录。无规格的旧模型继续按 IndexTTS2 兼容模式处理。
 `POST /api/audio/clone` 的 `model` 只接受 `tts/` 下的裸目录名；任务 `spec.cloneModel`
 记录所选目录，重试与队列导入会沿用同一模型。
 

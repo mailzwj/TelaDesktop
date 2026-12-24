@@ -49,6 +49,7 @@ def _tts_model(
     tasks: tuple[str, ...] = ("tts", "clone"),
     languages: tuple[str, ...] = ("zh", "en"),
     request_options: tuple[str, ...] | None = None,
+    required_options: tuple[str, ...] = (),
 ) -> Path:
     target = root / audio.TTS_MODEL_DIR / directory
     target.mkdir(parents=True, exist_ok=True)
@@ -59,7 +60,12 @@ def _tts_model(
         "languages": list(languages),
     }
     if request_options is not None:
-        spec["options"] = {"request": [{"name": option} for option in request_options]}
+        spec["options"] = {
+            "request": [
+                {"name": option, "required": option in required_options}
+                for option in request_options
+            ]
+        }
     _gguf(target / "model-q8_0.gguf", spec, family=family)
     return target
 
@@ -95,6 +101,33 @@ def test_models_public_reports_installed_weights(tmp_path: Path) -> None:
     assert public["clones"][0]["family"] == "index_tts2"
     assert public["clones"][0]["languages"] == ["zh", "en", "ja", "es", "ar"]
     assert "interval_silence_ms" in public["clones"][0]["requestOptions"]
+
+
+def test_clone_model_reports_required_reference_text(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "audio_models"
+    _tts_model(
+        root,
+        "F5TTS-GGUF",
+        family="f5_tts",
+        name="F5-TTS",
+        tasks=("tts", "clone"),
+        request_options=("reference_text", "seed"),
+        required_options=("reference_text",),
+    )
+    public = audio.models_public(tmp_path / "models")
+    model = public["clones"][0]
+    assert model["directory"] == "F5TTS-GGUF"
+    assert model["requiresReferenceText"] is True
+    assert model["requestOptions"] == ["reference_text", "seed"]
+    # A family that does not mark the transcript as mandatory keeps it optional.
+    _tts_model(
+        root,
+        "CosyVoice3-GGUF",
+        family="cosyvoice3",
+        request_options=("reference_text",),
+    )
+    clones = {item["directory"]: item for item in audio.models_public(tmp_path / "models")["clones"]}
+    assert clones["CosyVoice3-GGUF"]["requiresReferenceText"] is False
 
 
 def test_clone_models_are_discovered_under_tts_only(tmp_path: Path) -> None:
@@ -154,6 +187,15 @@ def test_clone_text_limit_counts_characters() -> None:
     with pytest.raises(audio.AudioError) as exc:
         audio.validate_clone_text("字" * 1001)
     assert exc.value.code == "AUDIO_TEXT_TOO_LONG"
+
+
+def test_reference_text_is_optional_and_bounded() -> None:
+    assert audio.validate_reference_text("") == ""
+    assert audio.validate_reference_text("  你好  ") == "你好"
+    assert audio.validate_reference_text("字" * 1000)
+    with pytest.raises(audio.AudioError) as exc:
+        audio.validate_reference_text("字" * 1001)
+    assert exc.value.code == "AUDIO_REFERENCE_TEXT_TOO_LONG"
 
 
 def test_source_validation_rejects_unknown_extension(tmp_path: Path) -> None:
@@ -236,6 +278,56 @@ def test_clone_argv_uses_reference_and_chunking(tmp_path: Path) -> None:
     assert argv[argv.index("--seed") + 1] == "7"
     assert argv[argv.index("--out-format") + 1] == "pcm16"
     assert "interval_silence_ms=200" in argv
+    assert "--reference-text" not in argv
+
+
+def test_clone_argv_passes_reference_text_when_present(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cuda",
+        family="cosyvoice3",
+        reference_text="这是一段参考内容",
+    )
+    assert argv[argv.index("--reference-text") + 1] == "这是一段参考内容"
+    assert argv[argv.index("--voice-ref") + 1] == str(tmp_path / "ref.wav")
+
+
+def test_clone_argv_reserves_voxcpm2_encoder_capacity(tmp_path: Path) -> None:
+    def build(duration: float | None, family: str = "voxcpm2") -> list[str]:
+        return audio.build_clone_argv(
+            exe=tmp_path / "audiocpp_cli.exe",
+            model_dir=tmp_path / "models" / "VoxCPM2-GGUF",
+            reference_path=tmp_path / "ref.wav",
+            text="你好",
+            out_path=tmp_path / "out.wav",
+            language="auto",
+            backend="cuda",
+            family=family,
+            reference_duration_s=duration,
+        )
+
+    long_reference = build(17.549)
+    assert "--session-option" in long_reference
+    assert "voxcpm2.audiovae_encoder_sample_capacity=296960" in long_reference
+    # 15 seconds is audio.cpp's default and already covers short references.
+    assert "voxcpm2.audiovae_encoder_sample_capacity=240000" in build(5.0)
+    # Without a probe result, reserve 32 seconds instead of risking a hard fail.
+    assert "voxcpm2.audiovae_encoder_sample_capacity=512000" in build(None)
+    # Other families must not receive a VoxCPM2-only session option.
+    assert "--session-option" not in build(17.549, family="index_tts2")
+
+
+def test_diagnose_audio_maps_voxcpm2_capacity_error() -> None:
+    error = audiorunner.diagnose_audio(
+        1, "audiocpp_cli failed: VoxCPM2 AudioVAE encoder sample capacity exceeded"
+    )
+    assert error["code"] == "AUDIO_REFERENCE_TOO_LONG"
+    assert "5–15" in error["message"] + error["detail"]
 
 
 def test_clone_argv_omits_family_unsupported_request_options(tmp_path: Path) -> None:
@@ -452,6 +544,67 @@ def test_runner_clone_job_writes_wav(tmp_path: Path, monkeypatch) -> None:
     assert out_dir == tmp_path / "out" / "audio" / "clone" / job["id"]
     assert (out_dir / "output.wav").read_bytes() == b"RIFF"
     assert (out_dir / "reference.wav").is_file()
+
+
+def test_runner_clone_forwards_reference_text(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    job = runner.submit_clone(
+        str(reference),
+        "你好",
+        language="zh",
+        reference_text="参考音频里说的话",
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    assert finished["spec"]["referenceText"] == "参考音频里说的话"
+    argv = finished["argv"]
+    assert argv[argv.index("--reference-text") + 1] == "参考音频里说的话"
+    out_dir = Path(finished["outputPath"]).parent
+    meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["referenceText"] == "参考音频里说的话"
+
+
+def test_runner_clone_retry_keeps_reference_text(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    job = runner.submit_clone(str(reference), "你好", reference_text="参考内容")
+    finished = _wait(store, job["id"])
+    retried = runner.retry(finished["id"])
+    retried_finished = _wait(store, retried["id"])
+    assert retried_finished["status"] == "succeeded", retried_finished.get("error")
+    assert retried_finished["spec"]["referenceText"] == "参考内容"
+    argv = retried_finished["argv"]
+    assert argv[argv.index("--reference-text") + 1] == "参考内容"
+
+
+def test_runner_clone_voxcpm2_reserves_duration_capacity(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        "VoxCPM2-GGUF",
+        family="voxcpm2",
+        request_options=("reference_text", "audiovae_encoder_sample_capacity"),
+    )
+    monkeypatch.setattr(audiorunner, "source_duration", lambda _ffprobe, _source: 17.549)
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    job = runner.submit_clone(
+        str(reference),
+        "你好",
+        model="VoxCPM2-GGUF",
+        reference_text="参考内容",
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    assert finished["spec"]["referenceDurationS"] == 17.549
+    argv = finished["argv"]
+    assert "--session-option" in argv
+    assert "voxcpm2.audiovae_encoder_sample_capacity=296960" in argv
+    meta = json.loads((Path(finished["outputPath"]).parent / "meta.json").read_text(encoding="utf-8"))
+    assert meta["referenceDurationS"] == 17.549
 
 
 def test_runner_clone_uses_selected_tts_model(tmp_path: Path, monkeypatch) -> None:

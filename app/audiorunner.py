@@ -31,14 +31,17 @@ from .audio import (
     resolve_clone_model,
     resolve_models,
     sanitize_asr_text,
+    source_duration,
     source_has_audio,
     srt_from_words_file,
     validate_clone_text,
     validate_reference,
+    validate_reference_text,
     validate_source,
     write_srt,
     CLONE_LANGUAGES,
     ASR_LANGUAGES,
+    VOXCPM2_FAMILY,
 )
 from .command import format_command_line
 from .events import EventBus
@@ -91,6 +94,12 @@ def _audio_error(message: str, code: str, detail: str = "") -> dict[str, Any]:
 def diagnose_audio(exit_code: int, log_text: str) -> dict[str, Any]:
     lowered = log_text.lower()
     detail = log_text.strip()[-1200:]
+    if "audiovae encoder sample capacity exceeded" in lowered:
+        return _audio_error(
+            "参考音频超过 VoxCPM2 的编码容量",
+            "AUDIO_REFERENCE_TOO_LONG",
+            "VoxCPM2 建议使用 5–15 秒参考音频；请裁剪参考音频后重试。",
+        )
     if "cuda" in lowered and ("out of memory" in lowered or "alloc" in lowered):
         return _audio_error("音频推理显存不足", "AUDIO_CUDA_OOM", detail)
     if "failed to load" in lowered or "error loading" in lowered or "cannot load" in lowered:
@@ -217,10 +226,12 @@ class AudioRunner:
         title: str = "",
         seed: int | None = None,
         model: str = "",
+        reference_text: str = "",
     ) -> dict[str, Any]:
         try:
             reference = validate_reference(reference_path)
             value = validate_clone_text(text)
+            reference_value = validate_reference_text(reference_text)
             if not self._ffmpeg():
                 raise AudioError("需要 FFmpeg 来规范化参考音色", "AUDIO_FFMPEG_MISSING")
             dep, models = self._preflight("clone", model=model)
@@ -237,12 +248,23 @@ class AudioRunner:
                 lang = normalize_language(language, allowed=allowed)
             else:
                 lang = "auto"
+            # VoxCPM2's AudioVAE encoder reserves a fixed sample capacity; a
+            # 15-second default rejects longer references even though the page
+            # recommends 5–15 s and users commonly provide a bit more.  Probe
+            # the source now so the command can reserve an aligned capacity.
+            reference_duration = (
+                source_duration(self._ffprobe(), reference)
+                if clone.family.casefold() == VOXCPM2_FAMILY
+                else None
+            )
             return self._enqueue(
                 kind=CLONE_KIND,
                 spec={
                     "kind": CLONE_KIND,
                     "mode": CLONE_KIND,
                     "referencePath": str(reference),
+                    "referenceText": reference_value,
+                    "referenceDurationS": reference_duration,
                     "text": value,
                     "language": lang,
                     "seed": seed,
@@ -328,6 +350,8 @@ class AudioRunner:
                     family=str(spec.get("family") or ""),
                     seed=spec.get("seed"),
                     request_options=spec.get("requestOptions"),
+                    reference_text=str(spec.get("referenceText") or ""),
+                    reference_duration_s=spec.get("referenceDurationS"),
                 )
         except AudioError as exc:
             remove_tree_safe(work_dir)
@@ -406,6 +430,7 @@ class AudioRunner:
                 title=title,
                 seed=spec.get("seed"),
                 model=str(spec.get("cloneModel") or ""),
+                reference_text=str(spec.get("referenceText") or ""),
             )
         raise JobError("不是可执行的音频 Spec", "JOB_SPEC_MISSING")
 
@@ -596,6 +621,8 @@ class AudioRunner:
             "kind": CLONE_KIND,
             "createdAt": now_iso(),
             "reference": str(reference),
+            "referenceText": spec.get("referenceText") or "",
+            "referenceDurationS": spec.get("referenceDurationS"),
             "text": spec.get("text") or "",
             "language": spec.get("language") or "auto",
             "seed": spec.get("seed"),

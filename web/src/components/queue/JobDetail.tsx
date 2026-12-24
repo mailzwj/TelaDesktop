@@ -393,7 +393,7 @@ export function JobDetail({
         </header>
         <div className="wb-card-body">
           <ArtifactList artifacts={job.artifacts} onReveal={onReveal} />
-          <p className="muted small">图片显示缩略图，视频可直接播放；完整参数与一键复现在作品库。</p>
+          <p className="muted small">图片显示缩略图，视频可直接播放，音频可点「试听」；完整参数与一键复现在作品库。</p>
         </div>
       </section>
 

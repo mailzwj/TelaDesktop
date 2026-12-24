@@ -1,8 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
-import { AudioWaveform, Play, UserRound } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AudioWaveform, Play, Sparkles, UserRound } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { useAudioStatus } from "../lib/queries";
+import { useAudioStatus, useJob } from "../lib/queries";
+import { basename } from "../lib/format";
 import type { AudioModelStatus } from "../lib/types";
 import { PathPicker } from "../components/PathPicker";
 import { AudioJobPanel } from "../components/audio/AudioJobPanel";
@@ -20,6 +21,7 @@ import {
 import { toast } from "../stores/toasts";
 
 const MAX_TEXT = 1000;
+const MAX_REFERENCE_TEXT = 1000;
 const DEFAULT_TTS_MODEL = "IndexTTS2.5-GGUF";
 const FALLBACK_LANGUAGES = ["zh", "en", "ja", "es", "ar"];
 
@@ -52,6 +54,10 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   const statusQuery = useAudioStatus();
   const status = statusQuery.data;
   const [referencePath, setReferencePath] = useState("");
+  const [referenceText, setReferenceText] = useState("");
+  const [referenceTextAuto, setReferenceTextAuto] = useState(false);
+  const [extractJobId, setExtractJobId] = useState<string | null>(null);
+  const extractHandled = useRef<string | null>(null);
   const [text, setText] = useState("");
   const [language, setLanguage] = useState("auto");
   const [seed, setSeed] = useState("");
@@ -60,6 +66,11 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
 
   const clones = status?.models.clones ?? [];
   const selectedModel = clones.find((item) => item.directory === model);
+  const requiresReferenceText = selectedModel?.requiresReferenceText ?? false;
+  // ``null`` means an older checkpoint did not describe its request options.
+  const modelUsesReferenceText = selectedModel
+    ? (selectedModel.requestOptions?.includes("reference_text") ?? null)
+    : null;
   const supportsLanguage = selectedModel?.supportsLanguage ?? true;
   const supportsSeed = selectedModel?.supportsSeed ?? true;
   const languageCodes = selectedModel?.languages.length ? selectedModel.languages : FALLBACK_LANGUAGES;
@@ -99,16 +110,22 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
   }, [languageCodes, language, supportsLanguage]);
 
   const depOk = status?.dependency.state === "ok";
+  const asrOk = Boolean(status?.models.asr.installed);
   const cloneOk = Boolean(selectedModel?.installed);
   const charCount = Array.from(text).length;
   const overLimit = charCount > MAX_TEXT;
+  const referenceChars = Array.from(referenceText).length;
+  const referenceOverLimit = referenceChars > MAX_REFERENCE_TEXT;
+  const referenceTextOk = !requiresReferenceText || referenceText.trim().length > 0;
   const serveBlocked = Boolean(status?.serveRunning);
   const canSubmit =
     depOk &&
     cloneOk &&
     referencePath.trim().length > 0 &&
     text.trim().length > 0 &&
+    referenceTextOk &&
     !overLimit &&
+    !referenceOverLimit &&
     !serveBlocked;
 
   const submit = useMutation({
@@ -123,6 +140,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
             : Math.max(0, Math.trunc(Number(seed))),
         title: "音色克隆",
         model,
+        referenceText: referenceText.trim(),
       }),
     onSuccess: (result) => {
       setJobId(result.job.id);
@@ -130,6 +148,105 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
     },
     onError: (err) => toast.error("无法开始音色克隆", err instanceof ApiError ? err.message : String(err)),
   });
+
+  // Reference extraction reuses the normal ASR job pipeline: it is serialized
+  // with renders, visible in the queue, and cancellable there.  The small
+  // helper below only reads the finished transcript back into the field.
+  const extract = useMutation({
+    mutationFn: () =>
+      api.audioAsr({
+        sourcePath: referencePath.trim(),
+        language: "auto",
+        outputFormat: "text",
+        title: `提取参考内容 · ${basename(referencePath)}`,
+      }),
+    onSuccess: (result) => {
+      extractHandled.current = null;
+      setExtractJobId(result.job.id);
+    },
+    onError: (err) => toast.error("无法提取参考内容", err instanceof ApiError ? err.message : String(err)),
+  });
+
+  const extractJobQuery = useJob(extractJobId);
+  const extractJob = extractJobQuery.data;
+  const extractStatus = extractJob?.status;
+  const extractError = extractJob?.error;
+  const extractBusy = extract.isPending || extractJobId !== null;
+  const canExtract = Boolean(referencePath.trim()) && depOk && asrOk && !serveBlocked && !extractBusy;
+
+  useEffect(() => {
+    if (!extractJobId || !extractStatus || extractHandled.current === extractJobId) return;
+    if (extractStatus === "succeeded") {
+      const id = extractJobId;
+      let cancelled = false;
+      void (async () => {
+        try {
+          const response = await fetch(api.audioFileUrl(id, "transcript.txt"), {
+            credentials: "same-origin",
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const value = (await response.text()).replace(/^\uFEFF/, "").trim();
+          if (cancelled) return;
+          // Mark only after the fetch finishes: React StrictMode runs the
+          // effect twice in development, and an early mark would let the
+          // cleanup cancel the only fetch while blocking its replacement.
+          extractHandled.current = id;
+          setReferenceText(value);
+          setReferenceTextAuto(true);
+          toast.success(
+            "已提取参考内容",
+            value ? "可手动核对或修改后再开始克隆" : "参考音频里没有识别到文字，请手动填写",
+          );
+        } catch (err) {
+          if (!cancelled) {
+            toast.error("读取参考内容失败", err instanceof Error ? err.message : String(err));
+          }
+        } finally {
+          if (!cancelled) setExtractJobId(null);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (extractStatus === "failed" || extractStatus === "cancelled" || extractStatus === "interrupted") {
+      extractHandled.current = extractJobId;
+      if (extractStatus === "failed") {
+        toast.error("提取参考内容失败", extractError?.message || extractError?.detail || "请查看队列详情");
+      } else {
+        toast.info("参考内容提取已中止", extractStatus === "cancelled" ? "任务已取消" : "任务被中断");
+      }
+      setExtractJobId(null);
+    }
+  }, [extractError?.detail, extractError?.message, extractJobId, extractStatus]);
+
+  const changeReference = (next: string) => {
+    if (next.trim() !== referencePath.trim()) {
+      // The transcript belongs to the previous recording; drop an automatic
+      // one, but keep text the user typed themselves.
+      setExtractJobId(null);
+      extractHandled.current = null;
+      if (referenceTextAuto) {
+        setReferenceText("");
+        setReferenceTextAuto(false);
+      }
+    }
+    setReferencePath(next);
+  };
+
+  const referenceHint = extractBusy
+    ? "正在提取参考音频里的文字内容，完成后会自动填入。"
+    : referenceTextAuto
+      ? "已从当前参考音色提取，可手动核对或修改。"
+      : !referencePath.trim()
+        ? "选择参考音色后可一键提取其中的语音内容。"
+        : !asrOk
+          ? "未检测到 Qwen3-ASR 模型，无法自动提取；请手动填写参考内容。"
+          : requiresReferenceText && !referenceText.trim()
+            ? "当前模型必须填写参考内容，才能正确克隆音色。"
+            : modelUsesReferenceText === false
+              ? "当前模型不使用参考内容，可留空；内容仍会随任务保存。"
+              : "参考音频里说的文字；部分模型（如 F5-TTS / Qwen3 TTS / CosyVoice3）用它提升克隆还原度。";
 
   return (
     <div className="page audio-page">
@@ -139,7 +256,7 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
             <AudioWaveform size={18} /> 音色克隆
           </h2>
           <p className="muted small">
-            上传参考音色并填写目标文本（最多 {MAX_TEXT} 字），使用 audio.cpp 的 TTS 模型以参考音色朗读，输出 WAV 到输出目录的 audio/clone 下。
+            上传参考音色、参考内容与目标文本（最多 {MAX_TEXT} 字），使用 audio.cpp 的 TTS 模型以参考音色朗读，输出 WAV 到输出目录的 audio/clone 下。
           </p>
         </div>
         <div className="dub-head-actions">
@@ -147,7 +264,8 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
             variant="primary"
             icon={<Play size={14} />}
             loading={submit.isPending}
-            disabled={!canSubmit}
+            disabled={!canSubmit || extractBusy}
+            title={extractBusy ? "正在提取参考内容，完成后可开始克隆" : undefined}
             onClick={() => submit.mutate()}
           >
             开始克隆
@@ -190,13 +308,46 @@ export function AudioClonePage({ onNavigate }: { onNavigate: (hash: string) => v
                 <span className="field-label">参考音色</span>
                 <PathPicker
                   value={referencePath}
-                  onChange={setReferencePath}
+                  onChange={changeReference}
                   kind="file"
                   title="选择参考音色音频"
                   filters={[{ label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus" }]}
                   hint="上传后会统一转为 16 kHz 单声道 WAV 再交给 audio.cpp。"
                 />
               </label>
+
+              <div className="field">
+                <div className="field-head">
+                  <span className="field-label">参考内容</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Sparkles size={13} />}
+                    loading={extractBusy}
+                    disabled={!canExtract}
+                    onClick={() => extract.mutate()}
+                    title={!referencePath.trim() ? "先选择参考音色音频" : undefined}
+                  >
+                    提取音频内容
+                  </Button>
+                </div>
+                <textarea
+                  className="input textarea"
+                  rows={2}
+                  value={referenceText}
+                  onChange={(event) => {
+                    setReferenceText(event.target.value);
+                    setReferenceTextAuto(false);
+                  }}
+                  placeholder="参考音频里说的文字内容（可选，最多 1000 字）"
+                />
+                <span className={`field-hint ${referenceOverLimit ? "warn-text" : ""}`}>
+                  {referenceHint}
+                  {referenceChars > 0
+                    ? ` ${referenceChars} / ${MAX_REFERENCE_TEXT} 字${referenceOverLimit ? "，已超出上限" : ""}`
+                    : ""}
+                </span>
+              </div>
 
               <label className="field">
                 <span className="field-label">目标文本</span>

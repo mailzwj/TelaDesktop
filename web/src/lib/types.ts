@@ -341,6 +341,8 @@ export interface AudioModelStatus {
   /** Whether the model accepts `--language` / `--seed`. */
   supportsLanguage: boolean;
   supportsSeed: boolean;
+  /** The checkpoint requires a reference transcript for voice cloning (F5-TTS). */
+  requiresReferenceText: boolean;
   cloneSupported: boolean;
 }
 
@@ -377,6 +379,8 @@ export interface AudioCloneRequest {
   seed?: number | null;
   /** Directory name under `audio_models/tts`; omitted selects the default. */
   model?: string;
+  /** Transcript of the reference recording, used by some clone families. */
+  referenceText?: string;
 }
 
 

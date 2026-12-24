@@ -6421,6 +6421,11 @@ html[data-reduce-motion="true"] *::after {
   background: #000;
 }
 
+.artifact-preview audio {
+  width: 100%;
+  max-width: 100%;
+}
+
 .estimate-chip {
   display: inline-flex;
   align-items: center;

@@ -29,7 +29,19 @@ ASR_MODEL_DIR = "Qwen3-ASR-1.7B-GGUF"
 ALIGNER_MODEL_DIR = "Qwen3-ForcedAligner-0.6B-GGUF"
 DEFAULT_CLONE_MODEL_DIR = "IndexTTS2.5-GGUF"
 
+# VoxCPM2's AudioVAE encoder always sees 16 kHz reference audio and reserves a
+# fixed sample capacity.  audio.cpp defaults to 240000 samples (15 s), which
+# rejects longer references with "AudioVAE encoder sample capacity exceeded".
+# The capacity must also stay aligned to the encoder stride (640 samples).
+VOXCPM2_FAMILY = "voxcpm2"
+VOXCPM2_REFERENCE_RATE = 16000
+VOXCPM2_CAPACITY_STRIDE = 640
+VOXCPM2_DEFAULT_CAPACITY = 240000
+VOXCPM2_FALLBACK_CAPACITY = 512000
+VOXCPM2_CAPACITY_SESSION_KEY = "voxcpm2.audiovae_encoder_sample_capacity"
+
 MAX_CLONE_TEXT = 1000
+MAX_REFERENCE_TEXT = 1000
 ASR_SOURCE_EXTS = AUDIO_EXTS | VIDEO_EXTS
 SRT_LANGUAGES = {
     "zh",
@@ -82,6 +94,7 @@ class AudioModel:
     tasks: tuple[str, ...] = ()
     languages: tuple[str, ...] = ()
     request_options: tuple[str, ...] | None = None
+    required_options: tuple[str, ...] = ()
 
     @property
     def path(self) -> Path:
@@ -131,6 +144,10 @@ class AudioModel:
             "requestOptions": list(self.request_options) if self.request_options is not None else None,
             "supportsLanguage": self.supports_request_option("language"),
             "supportsSeed": self.supports_request_option("seed"),
+            # Whether the checkpoint itself declares ``reference_text`` as
+            # mandatory (for example F5-TTS).  Family metadata is authoritative;
+            # older exports without an option list are treated as not required.
+            "requiresReferenceText": "reference_text" in self.required_options,
             "cloneSupported": self.clone_supported,
         }
 
@@ -246,6 +263,8 @@ class GgufTtsInfo:
     # ``None`` means the checkpoint did not describe its request options;
     # an empty tuple means it explicitly supports none of them.
     request_options: tuple[str, ...] | None = None
+    # Request options a family marks ``required`` in its embedded spec.
+    required_options: tuple[str, ...] = ()
 
 
 def _gguf_string_list(value: Any) -> tuple[str, ...]:
@@ -274,6 +293,23 @@ def _gguf_request_options(spec: dict[str, Any]) -> tuple[str, ...] | None:
     return tuple(names)
 
 
+def _gguf_required_options(spec: dict[str, Any]) -> tuple[str, ...]:
+    options = spec.get("options")
+    if not isinstance(options, dict):
+        return ()
+    request = options.get("request")
+    if not isinstance(request, list):
+        return ()
+    names: list[str] = []
+    for item in request:
+        if not isinstance(item, dict) or item.get("required") is not True:
+            continue
+        name = item.get("name")
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+    return tuple(names)
+
+
 @lru_cache(maxsize=128)
 def _cached_gguf_tts_info(path: str, mtime_ns: int, size: int) -> GgufTtsInfo:
     # ``mtime_ns`` / ``size`` are cache-key components only.
@@ -296,6 +332,7 @@ def _cached_gguf_tts_info(path: str, mtime_ns: int, size: int) -> GgufTtsInfo:
         tasks=_gguf_string_list(spec.get("tasks")),
         languages=_gguf_string_list(spec.get("languages")),
         request_options=_gguf_request_options(spec),
+        required_options=_gguf_required_options(spec),
     )
 
 
@@ -349,6 +386,7 @@ def discover_clone_models(models_root: Path) -> list[AudioModel]:
             tasks=info.tasks,
             languages=info.languages,
             request_options=info.request_options,
+            required_options=info.required_options,
         )
         if not model.clone_supported:
             continue
@@ -485,6 +523,22 @@ def validate_clone_text(text: str) -> str:
     return value
 
 
+def validate_reference_text(text: str) -> str:
+    """Optional transcript of the reference recording.
+
+    Some clone families (F5-TTS, Qwen3 TTS, CosyVoice3) use it to align the
+    prompt audio with its words.  Others ignore it, so an empty value is valid.
+    """
+    value = str(text or "").strip()
+    if len(value) > MAX_REFERENCE_TEXT:
+        raise AudioError(
+            f"参考内容不能超过 {MAX_REFERENCE_TEXT} 字",
+            "AUDIO_REFERENCE_TEXT_TOO_LONG",
+            f"当前 {len(value)} 字",
+        )
+    return value
+
+
 def normalize_language(value: str, *, allowed: set[str]) -> str:
     text = str(value or "auto").strip().lower()
     if text not in allowed:
@@ -572,6 +626,8 @@ def build_clone_argv(
     seed: int | None = None,
     chunk_size: int = 150,
     request_options: Iterable[str] | None = None,
+    reference_text: str = "",
+    reference_duration_s: float | None = None,
 ) -> list[str]:
     # See build_asr_argv: accept the dependency's display label here too, so an
     # imported/retried job stored before the normalisation still runs.
@@ -599,6 +655,11 @@ def build_clone_argv(
             "default",
         ]
     )
+    # ``--reference-text`` is a general CLI input: families that do not use it
+    # ignore it, while F5-TTS / Qwen3 TTS / CosyVoice3 use the transcript to
+    # align the prompt recording with its words (see model_specs metadata).
+    if reference_text:
+        argv.extend(["--reference-text", reference_text])
     # ``interval_silence_ms`` is an IndexTTS-specific request option.  Other
     # families (CosyVoice3, …) reject unknown request options outright, so only
     # pass it when the model's embedded spec advertises it (or when the
@@ -609,7 +670,30 @@ def build_clone_argv(
         argv.extend(["--language", language])
     if seed is not None and clone_option_supported(family, request_options, "seed"):
         argv.extend(["--seed", str(int(seed))])
+    if family.casefold() == VOXCPM2_FAMILY:
+        # Keep the session reservation large enough for the reference we are
+        # about to encode.  The CLI validates that the value is a multiple of
+        # the encoder stride, so only emit an aligned capacity.
+        capacity = voxcpm2_encoder_capacity(reference_duration_s)
+        argv.extend(
+            ["--session-option", f"{VOXCPM2_CAPACITY_SESSION_KEY}={capacity}"]
+        )
     return argv
+
+
+def voxcpm2_encoder_capacity(duration_s: float | None) -> int:
+    """Reserve enough AudioVAE encoder samples for a VoxCPM2 reference.
+
+    The encoder works at 16 kHz and requires an encoder-stride multiple.  Add
+    one second of headroom for patch padding / resampling tails.  When the
+    duration cannot be probed, use 32 seconds instead of audio.cpp's 15-second
+    default so a typical reference does not fail inside the model.
+    """
+    if duration_s is None or not math.isfinite(duration_s) or duration_s <= 0:
+        return VOXCPM2_FALLBACK_CAPACITY
+    samples = math.ceil((duration_s + 1.0) * VOXCPM2_REFERENCE_RATE)
+    capacity = math.ceil(samples / VOXCPM2_CAPACITY_STRIDE) * VOXCPM2_CAPACITY_STRIDE
+    return max(VOXCPM2_DEFAULT_CAPACITY, capacity)
 
 
 def extract_audio(ffmpeg: str | Path, source: Path, destination: Path, *, timeout: float = 600.0) -> None:
@@ -650,6 +734,17 @@ def source_has_audio(ffprobe: str | None, source: Path) -> bool:
     if not info:
         return True
     return bool(info.get("hasAudio", False))
+
+
+def source_duration(ffprobe: str | None, source: Path) -> float | None:
+    """Best-effort duration in seconds for a reference recording."""
+    if not ffprobe:
+        return None
+    info = probe_video(source, ffprobe=ffprobe)
+    value = info.get("durationS")
+    if isinstance(value, (int, float)) and math.isfinite(value) and value > 0:
+        return float(value)
+    return None
 
 
 def _clean_token(text: str) -> str:

@@ -187,6 +187,9 @@ class AudioClonePayload(BaseModel):
     seed: int | None = None
     # Directory name under ``audio_models/tts``; empty selects the default.
     model: str = ""
+    # Optional transcript of the reference recording (F5-TTS / Qwen3 TTS /
+    # CosyVoice3 use it; other families ignore the flag).
+    referenceText: str = ""
 
 
 class AudioSavePayload(BaseModel):
@@ -2215,6 +2218,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 title=payload.title,
                 seed=payload.seed,
                 model=payload.model,
+                reference_text=payload.referenceText,
             )
         )
         return {"job": job}

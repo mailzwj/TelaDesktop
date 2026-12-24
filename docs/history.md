@@ -26,10 +26,22 @@
 > `400 ENGINE_SM75_KERNEL_REQUIRED`，只保留「导入 zip」；④ `sm_75` 上 `w4a4` /
 > `vae-video-dec=int4` 由 `V15_TURING_QUANT` 拦下；⑤ `sm_75` 配 tela `< 0.5.20` 报
 > `V01_GPU_ENGINE_VERSION`；⑥ 同步 README / features / usage / api / design 的旧口径。
-> 验证：`pytest` **1446 passed**；`tsc --noEmit` 通过；`pnpm build` 通过；
-> `build.ps1 -Version 0.18.0` 完整流水线通过，冒烟 `/api/health` 为 `version 0.18.0`。
-> 产物：`dist\TelaDesktop-Setup-0.18.0.exe`（23,110,776 B，SHA256
-> `B6A81C67BF57C8690A633B08F397CDE380AFE9B1D0E0268C630DC1841FC01F5D`），
+>
+> 同版本重打包（2026-12-24）：音色克隆页新增「参考内容」两行输入框与「提取音频内容」
+> 一键 ASR 回填；参考内容写入任务 `spec.referenceText` 并通过 `--reference-text` 传给
+> audio.cpp，模型元数据新增 `requiresReferenceText`（F5-TTS 必填）。选择参考音频后
+> 提取任务走正常 ASR 队列（可取消、与渲染互斥），提取期间禁用「开始克隆」；切换参考
+> 音频会清空自动提取的内容。验证：`pytest` **1454 passed**；`tsc --noEmit` 通过；
+> `pnpm build` 通过（bundle `index-WLoiPt2_.js` 951,331 B）；`build.ps1 -Version 0.18.0`
+> 完整流水线通过；真实 audio.cpp 下 IndexTTS2.5 / CosyVoice3 / VoxCPM2 均接受
+> `--reference-text`。另修复 VoxCPM2 长参考音频：AudioVAE 编码容量默认约 15 秒，应用
+> 现在按 ffprobe 时长追加对齐到 640 样本步长的
+> `--session-option voxcpm2.audiovae_encoder_sample_capacity=...`；用 17.55 秒参考
+> 音频真机复测退出码 0 并生成 WAV。任务详情「产物」区块的音频资产新增「试听」按钮，
+> 行内展开原生音频播放器，可收起 / 切换；图片缩略图与视频播放保持不变。
+>
+> 产物：`dist\TelaDesktop-Setup-0.18.0.exe`（23,120,470 B，SHA256
+> `54049A05DCD93CA0801A3600E4292795B549A968DFDA388218F0CDD6CC4FEEAD`），
 > 未内置引擎；详见 `docs/release-0.18.0.md`。
 
 ---
