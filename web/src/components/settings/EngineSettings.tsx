@@ -26,6 +26,7 @@ import { useMemo, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import type { Bootstrap, EngineCheck, EngineState, EngineVersion, InstallState } from "../../lib/types";
 import { bytes, compareVersion, dateTime, relativeTime } from "../../lib/format";
+import { isRtx20 } from "../../lib/gpu";
 import { settingsHash } from "../../lib/router";
 import { resolveInstall, useLiveStore } from "../../stores/live";
 import { toast } from "../../stores/toasts";
@@ -250,9 +251,19 @@ export function EngineSettings({ bootstrap }: { bootstrap: Bootstrap }) {
             </Button>
           }
         >
-          {gpuReason} 下载引擎也无法出片，因此安装与更新已被禁用；更换到 RTX 30/40/50 后可在此重新安装。
+          {gpuReason} 下载引擎也无法出片，因此安装与更新已被禁用；更换到 RTX 20/30/40/50 后可在此重新安装。
         </InlineAlert>
       )}
+
+      {!gpuBlocked &&
+        !engine.external &&
+        isRtx20(bootstrap.hardware.gpu) && (
+          <InlineAlert tone="warn" title="20 系（sm_75）需要自编译内核">
+            tela 引擎已支持 sm_75，但官方发布包只带 sm_86 / 89 / 120 内核，一键安装的版本在
+            20 系上会报 no kernel image。请用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75
+            编译引擎，再用下方「导入 zip」加载自编译目录打成的包，然后切换过去。
+          </InlineAlert>
+        )}
 
       <div className="settings-grid">
         <Card>

@@ -4013,7 +4013,7 @@ def _assert_gpu_supported(ctx: AppContext, action: str) -> None:
     raise EngineError(
         "ENGINE_GPU_UNSUPPORTED",
         f"当前 GPU 不在 tela 支持范围，无法{action}",
-        reasons or "仅支持 RTX 30/40/50（sm_86 / sm_89 / sm_120 / sm_121）。",
+        reasons or "仅支持 RTX 20/30/40/50（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）。",
     )
 
 

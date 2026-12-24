@@ -127,7 +127,8 @@ RULES: tuple[Rule, ...] = (
     _rule(
         "JOB_GPU_UNSUPPORTED",
         "当前 GPU 架构不受支持",
-        "tela 只支持 sm_86 / sm_89 / sm_120 / sm_121（RTX 30/40/50）。Turing、A100、H100 会被直接拒绝。",
+        "tela 只支持 sm_75 / sm_86 / sm_89 / sm_120 / sm_121（RTX 20/30/40/50）。A100、H100 会被直接拒绝。"
+        "20 系（sm_75）需使用按 -DCMAKE_CUDA_ARCHITECTURES=75 自编译的引擎，官方发布包不含 75 内核。",
         ("compute capability", "not supported", "unsupported gpu", "sm_arch"),
     ),
     _rule(

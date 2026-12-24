@@ -57,10 +57,10 @@ def test_estimate_survives_garbage() -> None:
 
 
 def test_unsupported_gpu_downgrades_the_level() -> None:
-    """A 2070 SUPER has the VRAM but not the architecture (issue #1, P2).
+    """A card with the VRAM but not a whitelisted architecture (issue #1, P2).
 
-    Grading on memory alone reported ``ok`` on an sm_75 card, which reads as
-    "almost enough" instead of "cannot run at all".
+    Grading on memory alone reported ``ok`` on an unsupported-arch card, which
+    reads as "almost enough" instead of "cannot run at all".
     """
     roomy = estimate_job(_spec(), vram_limit_mb=8192)
     assert roomy["level"] == "ok"

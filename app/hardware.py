@@ -35,7 +35,15 @@ _DRIVER_CUDA_FLOOR = [
 ]
 
 _MIN_CUDA = "12.8"
-_SUPPORTED_CC = {8.6: "sm_86", 8.9: "sm_89", 12.0: "sm_120", 12.1: "sm_121"}
+# RTX 20 系（Turing、sm_75）型号：RTX 2050 / 2060 / 2070 / 2080 及其 SUPER / Ti 变体。
+_RTX20_RE = re.compile(r"RTX\s*20\d0", re.IGNORECASE)
+_SUPPORTED_CC = {
+    7.5: "sm_75",
+    8.6: "sm_86",
+    8.9: "sm_89",
+    12.0: "sm_120",
+    12.1: "sm_121",
+}
 
 
 @dataclass
@@ -54,6 +62,17 @@ class GpuInfo:
         if self.compute_cap is None:
             return None
         return _SUPPORTED_CC.get(round(self.compute_cap, 1))
+
+    @property
+    def is_rtx20(self) -> bool:
+        """Detected card is an RTX 20-series (Turing) GPU.
+
+        Only these get the "official build has no sm_75 kernel" reminder.
+        sm_75 also covers GTX 16-series, which keeps the plain note-free path.
+        """
+        if self.sm_arch != "sm_75":
+            return False
+        return _RTX20_RE.search(self.name or "") is not None
 
 
 @dataclass
@@ -259,14 +278,14 @@ def evaluate(gpu: GpuInfo, ceiling: str | None = None) -> Readiness:
             supported=False,
             level="block",
             title="未检测到 NVIDIA 显卡",
-            detail="tela 只支持 NVIDIA RTX 30 / 40 / 50 系列，无法在 CPU 或其他显卡上运行。",
+            detail="tela 只支持 NVIDIA RTX 20 / 30 / 40 / 50 系列，无法在 CPU 或其他显卡上运行。",
             reasons=["未找到 nvidia-smi 或 NVIDIA 驱动"],
         )
 
     ceiling = ceiling or max_cuda_for_driver(gpu.driver)
     if gpu.sm_arch is None:
         cc = f"{gpu.compute_cap:.1f}" if gpu.compute_cap is not None else "未知"
-        reasons.append(f"计算能力 {cc} 不在支持范围（sm_86 / sm_89 / sm_120 / sm_121）")
+        reasons.append(f"计算能力 {cc} 不在支持范围（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）")
     if ceiling and cuda_key(ceiling) < cuda_key(_MIN_CUDA):
         reasons.append(f"驱动 {gpu.driver} 最高支持 CUDA {ceiling}，需要 {_MIN_CUDA}+")
 
@@ -282,6 +301,14 @@ def evaluate(gpu: GpuInfo, ceiling: str | None = None) -> Readiness:
     detail = f"{gpu.name} · {gpu.memory_mb / 1024:.0f} GB 显存 · 驱动 {gpu.driver}"
     if ceiling:
         detail += f" · 驱动支持 CUDA {ceiling}"
+    if gpu.is_rtx20:
+        # tela 引擎从 0.5.20 起支持 Turing，但官方发布包只含
+        # sm_86 / sm_89 / sm_120 的 fatbin；20 系必须用自编译内核。
+        # 只在检测到 RTX 20 系时提示，其他架构保持原有文案。
+        detail += (
+            "；tela 引擎虽已支持 sm_75，但官方发布包不含 sm_75 内核，"
+            "需用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75 自编译引擎"
+        )
     if gpu.memory_mb and gpu.memory_mb < 8 * 1024:
         return Readiness(
             supported=True,

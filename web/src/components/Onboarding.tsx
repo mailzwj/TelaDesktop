@@ -26,6 +26,7 @@ import { useAccessInfo } from "../lib/access";
 import { useDeps } from "../lib/queries";
 import type { Bootstrap, DepInfo } from "../lib/types";
 import { gb } from "../lib/format";
+import { isRtx20 } from "../lib/gpu";
 import { toast } from "../stores/toasts";
 import { useUiStore } from "../stores/ui";
 import { PathPicker } from "./PathPicker";
@@ -192,7 +193,7 @@ export function Onboarding({
             ) : (
               <InlineAlert tone="danger" title="当前硬件不支持 tela，安装引擎也无法出片">
                 {bootstrap.hardware.readiness.reasons[0] || bootstrap.hardware.readiness.detail} 设置 → 引擎 的下载与导入已停用；
-                更换到 RTX 30/40/50 后可重新安装。
+                更换到 RTX 20/30/40/50 后可重新安装。
               </InlineAlert>
             )}
           </div>
@@ -530,8 +531,16 @@ function HardwareStep({ bootstrap }: { bootstrap: Bootstrap }) {
 
       <div className="wizard-note">
         <PackageCheck size={15} />
-        <span>tela 需要 CUDA 12.8+ 驱动与受支持的 GPU（sm_86 / 89 / 120 / 121）。</span>
+        <span>tela 需要 CUDA 12.8+ 驱动与受支持的 GPU（sm_75 / 86 / 89 / 120 / 121）。</span>
       </div>
+
+      {readiness.supported && isRtx20(hardware.gpu) && (
+        <InlineAlert tone="warn" title="20 系（sm_75）需要自编译引擎内核">
+          tela 引擎虽已支持 sm_75，但官方发布包只带 sm_86 / 89 / 120 内核，直接安装会报
+          no kernel image。请用 tela 源码按 -DCMAKE_CUDA_ARCHITECTURES=75 自行编译引擎，
+          再在「设置 → 引擎」里导入该版本。
+        </InlineAlert>
+      )}
     </div>
   );
 }

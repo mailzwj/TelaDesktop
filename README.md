@@ -14,7 +14,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 | | |
 | --- | --- |
 | 当前版本 | **`0.13.2`**（2026-12-20），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
-| 平台 | Windows 10/11 x64，仅 NVIDIA RTX 30/40/50 系（`sm_86` / `sm_89` / `sm_120` / `sm_121`） |
+| 平台 | Windows 10/11 x64，NVIDIA RTX 20/30/40/50 系（`sm_75` / `sm_86` / `sm_89` / `sm_120` / `sm_121`） |
 | 形态 | 单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源 |
 | 许可 | 本项目 Apache-2.0；tela 引擎与其模型权重另有协议，见[协议与上游依赖](#协议与上游依赖) |
 

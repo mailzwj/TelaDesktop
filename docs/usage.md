@@ -760,8 +760,10 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   扫描，也不新增文件；需要「干净」成品时可以手动用 `--metadata none` 在应用外重跑。
 - **显存账本更保守**：0.5.22 在 Windows 上会预留 WDDM 开销，同分辨率下可用的显存比 0.5.18
   少一点。如果某个尺寸在新引擎上提示显存不足，下调一档分辨率或 `--vram-budget` 再试。
-- **暂未放开的引擎能力**：0.5.22 已支持 Turing（`sm_75`，RTX 20 / GTX 16 系），但本应用的
-  硬件门槛仍按 `sm_86` 起判定，因此这类显卡在界面上依旧会被拦；放开需要单独验证。
+- **Turing（`sm_75`）已放开**：引擎自 0.5.22 起支持 Turing（RTX 20 / GTX 16 系），本应用的硬件门槛
+  也已把 `sm_75` 纳入白名单。但官方发布包只带 `sm_86 / 89 / 120 / 121` 内核，20 系需要用 tela
+  源码按 `-DCMAKE_CUDA_ARCHITECTURES=75` 自行编译引擎，再通过「导入 zip」加载；否则出片会报
+  `no kernel image is available for execution on the device`。
 
 ### SelfLift 潜空间放大（tela 0.5.20+）
 

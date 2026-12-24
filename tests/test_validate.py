@@ -299,7 +299,7 @@ def test_summarize_counts_levels() -> None:
     "hardware",
     [
         {"gpu": {"present": False}},
-        {"gpu": {"present": True, "smArch": "sm_75"}},
+        {"gpu": {"present": True, "smArch": "sm_80"}},
     ],
 )
 def test_unsupported_gpu_arch_blocks(hardware: dict) -> None:

@@ -48,14 +48,18 @@ def fake_hardware() -> dict:
 
 
 def unsupported_hardware() -> dict:
-    """The issue #1 machine: RTX 2070 SUPER, sm_75, plenty of VRAM."""
+    """A card the whitelist still rejects: A100 (sm_80), plenty of VRAM.
+
+    sm_75 (RTX 20) used to stand in for "blocked"; it is supported now, so the
+    fixture moved to the next architecture outside the supported set.
+    """
     data = fake_hardware()
     data["gpu"].update(
         {
-            "name": "NVIDIA GeForce RTX 2070 SUPER",
-            "memoryMb": 8192,
-            "computeCap": 7.5,
-            "smArch": "sm_75",
+            "name": "NVIDIA A100-SXM4-80GB",
+            "memoryMb": 81920,
+            "computeCap": 8.0,
+            "smArch": "sm_80",
         }
     )
     data["driverCudaCeiling"] = "13.1"
@@ -63,8 +67,8 @@ def unsupported_hardware() -> dict:
         "supported": False,
         "level": "block",
         "title": "当前硬件不在 tela 支持范围",
-        "detail": "计算能力 7.5 不在支持范围（sm_86 / sm_89 / sm_120 / sm_121）。",
-        "reasons": ["计算能力 7.5 不在支持范围（sm_86 / sm_89 / sm_120 / sm_121）"],
+        "detail": "计算能力 8.0 不在支持范围（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）。",
+        "reasons": ["计算能力 8.0 不在支持范围（sm_75 / sm_86 / sm_89 / sm_120 / sm_121）"],
     }
     return data
 
@@ -95,7 +99,7 @@ def app_env(tmp_path: Path, monkeypatch, fake_probe):
 
 @pytest.fixture()
 def blocked_env(tmp_path: Path, monkeypatch, fake_probe):
-    """Same app on the issue #1 machine: sm_75 with enough VRAM."""
+    """Same app on a machine whose GPU arch stays outside the whitelist."""
     monkeypatch.setenv("TELA_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(server_module, "collect_hardware", unsupported_hardware)
 
@@ -444,7 +448,7 @@ def test_engine_install_rejects_symlink_zip(app_env) -> None:
 
 
 def test_engine_install_refused_on_unsupported_gpu(blocked_env) -> None:
-    """Issue #1 (P1): an sm_75 card must not be sent a ~600 MB download.
+    """Issue #1 (P1): a card outside the whitelist must not be sent a ~600 MB download.
 
     Nothing is started, so the install state stays ``idle`` and no zip is
     fetched — the refusal happens before the pipeline picks a source.
@@ -457,7 +461,7 @@ def test_engine_install_refused_on_unsupported_gpu(blocked_env) -> None:
     error = response.json()["error"]
     assert error["code"] == "ENGINE_GPU_UNSUPPORTED"
     assert "支持范围" in error["message"]
-    assert "sm_75" in error["detail"] or "7.5" in error["detail"]
+    assert "sm_80" in error["detail"] or "8.0" in error["detail"]
 
     # Importing a local zip is refused too: the machine cannot render either way.
     zip_path = make_engine_zip(tmp_path / "tela-1.0.0.zip", "1.0.0")
