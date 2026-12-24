@@ -23,30 +23,17 @@
   `V01_GPU_ENGINE_VERSION`。
 - **自我纠正的提示文案**：`sm_75` 不再按型号名判断，GTX 16 / Quadro RTX / T4
   与 RTX 20 一样收到自编译提示；8 GB 以上的 `sm_75` 也标为 `warn`。
-- **音色克隆参考内容（同版本重打包）**：参考音色下方新增「参考内容」两行输入框，
+- **音色克隆参考内容**：参考音色下方新增「参考内容」两行输入框，
   选择参考音频后可一键复用 ASR 管线提取文字并回填；参考内容通过 `--reference-text`
   随克隆任务传给 audio.cpp，模型把 `reference_text` 标为必填时（如 F5-TTS）会
   阻止未填写的提交。
-- **VoxCPM2 长参考音频修复（同版本重打包）**：VoxCPM2 的 AudioVAE 编码容量默认只覆盖
+- **VoxCPM2 长参考音频修复**：VoxCPM2 的 AudioVAE 编码容量默认只覆盖
   约 15 秒，17 秒左右的参考音频会报 `AudioVAE encoder sample capacity exceeded`。
   现在提交克隆前会用 ffprobe 探测参考音频时长，并追加按 640 样本步长对齐的
   `--session-option voxcpm2.audiovae_encoder_sample_capacity=...`；真机用 17.55 秒
   参考音频验证通过。
-- **任务详情 AUDIO 产物试听（同版本重打包）**：产物区块的音频资产新增「试听」按钮，
+- **任务详情 AUDIO 产物试听**：产物区块的音频资产新增「试听」按钮，
   点开后在行内显示原生音频播放器，可收起 / 切换；图片缩略图与视频播放保持不变。
-
-## 实现说明
-
-- `app/hardware.py`：`_SUPPORTED_CC` 包含 `7.5: "sm_75"`；`GpuInfo.needs_sm75_kernel`
-  只按算力判断，不再用 `RTX 20x0` 型号名正则（RTX 2050 笔记本实际是 `sm_86`）。
-- `app/server.py`：`/api/engine/install` 的 `{version}` 路径在 `sm_75` 上拒绝，
-  `{zipPath}` 路径放行。
-- `app/validate.py`：`V01_GPU_ENGINE_VERSION`、`V15_TURING_QUANT`。
-- `app/diagnose.py`：`JOB_GPU_KERNEL_MISSING`。
-- `app/engine.py`：doctor 映射 `kernelImageOk` / `cudaArchitectures` 与
-  `GPU_KERNEL_MISSING`。
-- 前端：`web/src/lib/gpu.ts::needsSm75Kernel`；`Onboarding.tsx`、`Overview.tsx`、
-  `EngineSettings.tsx` 共用同一判定。
 
 ## 验证
 
