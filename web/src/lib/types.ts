@@ -324,10 +324,21 @@ export interface DepsEnvelope {
 export interface AudioModelStatus {
   key: string;
   name: string;
+  displayName: string;
   directory: string;
   path: string;
   installed: boolean;
   files: string[];
+  /** audio.cpp model family read from the GGUF header (`index_tts2`, `cosyvoice3`, …). */
+  family: string;
+  tasks: string[];
+  languages: string[];
+  /** Request option names advertised by the checkpoint; null for old exports. */
+  requestOptions: string[] | null;
+  /** Whether the model accepts `--language` / `--seed`. */
+  supportsLanguage: boolean;
+  supportsSeed: boolean;
+  cloneSupported: boolean;
 }
 
 export interface AudioStatusEnvelope {
@@ -335,9 +346,14 @@ export interface AudioStatusEnvelope {
   models: {
     root: string;
     rootExists: boolean;
+    /** `audio_models/tts`: one subdirectory per voice-cloning model. */
+    ttsRoot: string;
+    ttsRootExists: boolean;
     asr: AudioModelStatus;
     aligner: AudioModelStatus;
     clone: AudioModelStatus;
+    /** Installed clone-capable TTS checkpoints; empty when none are present. */
+    clones: AudioModelStatus[];
   };
   renderBusy: boolean;
   serveRunning: boolean;
@@ -356,6 +372,8 @@ export interface AudioCloneRequest {
   language: string;
   title?: string;
   seed?: number | null;
+  /** Directory name under `audio_models/tts`; omitted selects the default. */
+  model?: string;
 }
 
 

@@ -384,9 +384,9 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态、`renderBusy` / `serveRunning` |
+| GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态（`models.clones` 列出全部音色克隆模型）、`renderBusy` / `serveRunning` |
 | POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto` |
-| POST | `/api/audio/clone` | `{ referencePath, text ≤ 1000 字, language, title?, seed? }` → `{ job }`；参考音频统一转 WAV 后由 IndexTTS2.5 合成 |
+| POST | `/api/audio/clone` | `{ referencePath, text ≤ 1000 字, language, title?, seed?, model? }` → `{ job }`；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
 | GET | `/api/audio/jobs/{job_id}/files/{name}` | 读取本任务产物：`source.wav` / `reference.wav` / `transcript.txt` / `transcript.srt` / `output.wav` / `meta.json`；仅允许白名单文件名，未知任务或非音频任务 404 |
 | POST | `/api/audio/jobs/{job_id}/save` | `{ name, path }`：把指定产物复制到用户通过原生保存对话框选择的位置（WebView2 不触发 `<a download>`）；缺扩展名时补上产物扩展名，返回 `{ ok, path, sizeBytes }` |
 
@@ -394,7 +394,18 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 
 - `Qwen3-ASR-1.7B-GGUF`（语音识别）
 - `Qwen3-ForcedAligner-0.6B-GGUF`（SRT 时间轴，可选）
-- `IndexTTS2.5-GGUF`（音色克隆）
+- `tts/<模型目录>`（音色克隆，例如 `tts/IndexTTS2.5-GGUF`、`tts/CosyVoice3-GGUF`）
+
+`tts/` 下每个子目录视为一个音色克隆模型；模型家族、任务、语言列表与
+`options.request` 请求参数从 GGUF 文件头的 `audiocpp.model_spec.*` 元数据读取（无法读取
+时交给 audio.cpp 自动识别，语言回退到 IndexTTS 的集合）。只列出任务包含 `clone` 的模型；
+`/api/audio/status` 用 `models.clones` 返回全部可选模型，`models.clone` 保留为默认模型
+（优先 `IndexTTS2.5-GGUF`），每个模型另带 `requestOptions` / `supportsLanguage` /
+`supportsSeed`。命令行只传模型声明支持的参数：`interval_silence_ms`、`--language`、
+`--seed` 在模型不支持时省略；CosyVoice3 语言由模型自行识别，任务按 `language: auto`
+记录。无规格的旧模型继续按 IndexTTS2 兼容模式处理。
+`POST /api/audio/clone` 的 `model` 只接受 `tts/` 下的裸目录名；任务 `spec.cloneModel`
+记录所选目录，重试与队列导入会沿用同一模型。
 
 `POST` 先校验依赖、模型、源文件与输出目录，再入队；音频任务与 tela 渲染共享同一个
 GPU 串行锁（同一个 `JobStore` 与 SSE 事件流，`mode` 为 `audio-asr` / `audio-clone`）。

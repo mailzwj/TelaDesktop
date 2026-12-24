@@ -476,6 +476,23 @@ def test_missing_engine_fails_fast(tmp_path: Path) -> None:
     _wait_event(events, "job.failed")
 
 
+def test_missing_engine_does_not_emit_system_notification(tmp_path: Path) -> None:
+    sent: list[tuple[str, str, bool]] = []
+    runner, store, events, _out = _runner(
+        tmp_path,
+        None,
+        notify=True,
+        notifier=lambda title, body, error=False: sent.append((title, body, error)) or True,
+    )
+    job = runner.submit(_spec(tmp_path), title="hero")
+    done = _wait(store, job["id"], timeout=15)
+    assert done["status"] == "failed"
+    assert done["error"]["code"] == "JOB_ENGINE_MISSING"
+    _wait_event(events, "job.failed")
+    time.sleep(0.1)
+    assert sent == []
+
+
 def test_retry_creates_new_job(tmp_path: Path, fake_engine: Path) -> None:
     runner, store, _events, _out = _runner(tmp_path, fake_engine)
     job = runner.submit(_spec(tmp_path), title="ok")

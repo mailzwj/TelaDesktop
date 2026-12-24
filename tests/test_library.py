@@ -66,6 +66,24 @@ def test_scan_indexes_job_artifact(store: LibraryStore, tmp_path: Path) -> None:
     assert item["exists"] is True
 
 
+def test_scan_accepts_audio_spec_with_string_model(store: LibraryStore, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    image = make_png(out / "shot.png")
+    job = make_job(image)
+    job["spec"] = {
+        "mode": "audio-asr",
+        "model": "F:/models/audio_models/Qwen3-ASR-1.7B-GGUF",
+    }
+    stats = store.scan([out], [job])
+    assert stats["added"] == 1
+    item = store.list()["items"][0]
+    assert item["mode"] == "audio-asr"
+    assert item["jobId"] == "20261207-000000-abcdef01"
+    sidecar = image.with_suffix(image.suffix + ".json")
+    assert sidecar.is_file()
+
+
 def test_scan_is_incremental(store: LibraryStore, tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()

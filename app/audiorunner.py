@@ -28,6 +28,7 @@ from .audio import (
     extract_audio,
     normalize_language,
     require_model,
+    resolve_clone_model,
     resolve_models,
     sanitize_asr_text,
     source_has_audio,
@@ -215,14 +216,27 @@ class AudioRunner:
         language: str = "auto",
         title: str = "",
         seed: int | None = None,
+        model: str = "",
     ) -> dict[str, Any]:
         try:
             reference = validate_reference(reference_path)
             value = validate_clone_text(text)
-            lang = normalize_language(language, allowed=CLONE_LANGUAGES)
             if not self._ffmpeg():
                 raise AudioError("需要 FFmpeg 来规范化参考音色", "AUDIO_FFMPEG_MISSING")
-            dep, models = self._preflight("clone")
+            dep, models = self._preflight("clone", model=model)
+            clone = models["clone"]
+            # Older checkpoints did not embed language lists; the original
+            # IndexTTS set remains the fallback.  Newer families such as
+            # CosyVoice3 accept the languages they advertise in their spec.
+            # Some families (CosyVoice3) detect the language themselves and
+            # reject a language request option; keep their jobs in auto mode.
+            if clone.supports_request_option("language"):
+                allowed = {"auto"} | (
+                    set(clone.languages) if clone.languages else (CLONE_LANGUAGES - {"auto"})
+                )
+                lang = normalize_language(language, allowed=allowed)
+            else:
+                lang = "auto"
             return self._enqueue(
                 kind=CLONE_KIND,
                 spec={
@@ -232,7 +246,12 @@ class AudioRunner:
                     "text": value,
                     "language": lang,
                     "seed": seed,
-                    "model": models["clone"].argument.as_posix(),
+                    "model": clone.argument.as_posix(),
+                    "cloneModel": clone.directory,
+                    "family": clone.family,
+                    "requestOptions": (
+                        list(clone.request_options) if clone.request_options is not None else None
+                    ),
                     "backend": str(dep.extra.get("backend") or "cpu").lower(),
                 },
                 title=title or "音色克隆",
@@ -244,7 +263,7 @@ class AudioRunner:
         except AudioError as exc:
             raise JobError(exc.message, exc.code, exc.detail) from exc
 
-    def _preflight(self, kind: str) -> tuple[Any, dict[str, Any]]:
+    def _preflight(self, kind: str, *, model: str = "") -> tuple[Any, dict[str, Any]]:
         dep = self.deps.resolve("audio", refresh=True, deep=False)
         if dep.state != "ok" or not dep.installed or not dep.path:
             raise AudioError(
@@ -252,8 +271,11 @@ class AudioRunner:
                 "AUDIO_DEP_MISSING",
                 dep.detail or "请在 设置 → 依赖 安装，或指定 audiocpp_cli.exe",
             )
-        models = resolve_models(self.settings.models_dir())
-        require_model(models, "asr" if kind == "asr" else "clone")
+        if kind == "asr":
+            models = resolve_models(self.settings.models_dir())
+            require_model(models, "asr")
+        else:
+            models = {"clone": resolve_clone_model(self.settings.models_dir(), model)}
         return dep, models
 
     def _enqueue(
@@ -303,7 +325,9 @@ class AudioRunner:
                     out_path=work_dir / "output.wav",
                     language=str(spec.get("language") or "auto"),
                     backend=str(spec.get("backend") or "cpu"),
+                    family=str(spec.get("family") or ""),
                     seed=spec.get("seed"),
+                    request_options=spec.get("requestOptions"),
                 )
         except AudioError as exc:
             remove_tree_safe(work_dir)
@@ -381,6 +405,7 @@ class AudioRunner:
                 language=str(spec.get("language") or "auto"),
                 title=title,
                 seed=spec.get("seed"),
+                model=str(spec.get("cloneModel") or ""),
             )
         raise JobError("不是可执行的音频 Spec", "JOB_SPEC_MISSING")
 

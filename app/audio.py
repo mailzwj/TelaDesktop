@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -20,9 +22,12 @@ from .media import AUDIO_EXTS, VIDEO_EXTS, probe_video
 from .util import run_capture
 
 AUDIO_MODEL_DIR = "audio_models"
+# Audio.cpp keeps TTS checkpoints in a role directory; each model gets its own
+# subdirectory (for example ``audio_models/tts/IndexTTS2.5-GGUF``).
+TTS_MODEL_DIR = "tts"
 ASR_MODEL_DIR = "Qwen3-ASR-1.7B-GGUF"
 ALIGNER_MODEL_DIR = "Qwen3-ForcedAligner-0.6B-GGUF"
-CLONE_MODEL_DIR = "IndexTTS2.5-GGUF"
+DEFAULT_CLONE_MODEL_DIR = "IndexTTS2.5-GGUF"
 
 MAX_CLONE_TEXT = 1000
 ASR_SOURCE_EXTS = AUDIO_EXTS | VIDEO_EXTS
@@ -53,12 +58,30 @@ class AudioError(Exception):
         self.detail = detail
 
 
+def clone_option_supported(
+    family: str, request_options: Iterable[str] | None, name: str
+) -> bool:
+    """Whether a clone family advertises a CLI / request option.
+
+    The embedded GGUF model spec is authoritative.  Older checkpoints without a
+    spec keep the original IndexTTS2-compatible assumption for legacy jobs.
+    """
+    if request_options is not None:
+        return name in set(request_options)
+    return not family or family == "index_tts2"
+
+
 @dataclass
 class AudioModel:
     key: str
     name: str
     directory: str
     root: Path
+    display_name: str = ""
+    family: str = ""
+    tasks: tuple[str, ...] = ()
+    languages: tuple[str, ...] = ()
+    request_options: tuple[str, ...] | None = None
 
     @property
     def path(self) -> Path:
@@ -66,13 +89,7 @@ class AudioModel:
 
     @property
     def weights(self) -> list[Path]:
-        try:
-            return sorted(
-                (item for item in self.path.iterdir() if item.is_file() and item.suffix.lower() == ".gguf"),
-                key=lambda item: item.name.lower(),
-            )
-        except OSError:
-            return []
+        return _gguf_files(self.path)
 
     @property
     def argument(self) -> Path:
@@ -84,49 +101,335 @@ class AudioModel:
         """
         weights = self.weights
         if len(weights) > 1:
-            for token in ("q8_0", "f16", "orig"):
-                preferred = next((item for item in weights if token in item.name.lower()), None)
-                if preferred is not None:
-                    return preferred
-            return weights[0]
+            return _preferred_weight(weights)
         return self.path
+
+    @property
+    def clone_supported(self) -> bool:
+        # Old exports did not embed tasks; keep them selectable and let
+        # audio.cpp decide.  A model that explicitly lists its tasks but omits
+        # ``clone`` is a pure TTS/ASR checkpoint and must not appear in the
+        # voice-cloning picker.
+        return not self.tasks or "clone" in self.tasks
+
+    def supports_request_option(self, name: str) -> bool:
+        return clone_option_supported(self.family, self.request_options, name)
 
     def as_dict(self) -> dict[str, Any]:
         weights = self.weights
         return {
             "key": self.key,
             "name": self.name,
+            "displayName": self.display_name or self.name,
             "directory": self.directory,
             "path": str(self.path),
             "installed": bool(weights),
             "files": [str(item) for item in weights],
+            "family": self.family,
+            "tasks": list(self.tasks),
+            "languages": list(self.languages),
+            "requestOptions": list(self.request_options) if self.request_options is not None else None,
+            "supportsLanguage": self.supports_request_option("language"),
+            "supportsSeed": self.supports_request_option("seed"),
+            "cloneSupported": self.clone_supported,
         }
+
+
+_GGUF_TARGET_KEYS = ("audiocpp.model_spec.family", "audiocpp.model_spec.json")
+_GGUF_SCALAR_SIZES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+
+
+def _gguf_files(directory: Path) -> list[Path]:
+    try:
+        return sorted(
+            (item for item in directory.iterdir() if item.is_file() and item.suffix.lower() == ".gguf"),
+            key=lambda item: item.name.lower(),
+        )
+    except OSError:
+        return []
+
+
+def _preferred_weight(weights: list[Path]) -> Path:
+    for token in ("q8_0", "f16", "orig"):
+        preferred = next((item for item in weights if token in item.name.lower()), None)
+        if preferred is not None:
+            return preferred
+    return weights[0]
+
+
+def _gguf_read_string(handle: Any, *, limit: int) -> str:
+    raw = handle.read(8)
+    if len(raw) != 8:
+        raise EOFError("GGUF 字符串长度不完整")
+    (length,) = struct.unpack("<Q", raw)
+    if length > limit:
+        raise ValueError("GGUF 字符串过长")
+    data = handle.read(length)
+    if len(data) != length:
+        raise EOFError("GGUF 字符串内容不完整")
+    return data.decode("utf-8", errors="replace")
+
+
+def _gguf_skip_value(handle: Any, value_type: int, *, limit: int) -> None:
+    if value_type == 8:
+        _gguf_read_string(handle, limit=limit)
+        return
+    if value_type == 9:
+        raw = handle.read(12)
+        if len(raw) != 12:
+            raise EOFError("GGUF 数组头不完整")
+        element_type, count = struct.unpack("<IQ", raw)
+        if element_type == 8:
+            # A tokenizer vocabulary array can have hundreds of thousands of
+            # entries; scanning it would stall the model picker.  audio.cpp
+            # writes its spec keys near the front of the header, so aborting
+            # here still leaves the useful metadata available.
+            if count > 8192:
+                raise ValueError("GGUF 字符串数组过大")
+            for _ in range(count):
+                _gguf_read_string(handle, limit=limit)
+            return
+        size = _GGUF_SCALAR_SIZES.get(element_type)
+        if size is None:
+            raise ValueError("不支持的 GGUF 数组元素类型")
+        handle.seek(size * count, 1)
+        return
+    size = _GGUF_SCALAR_SIZES.get(value_type)
+    if size is None:
+        raise ValueError("不支持的 GGUF 值类型")
+    handle.seek(size, 1)
+
+
+def _read_gguf_metadata(path: Path, *, max_entries: int = 128, max_string: int = 16 * 1024 * 1024) -> dict[str, str]:
+    """Read only the handful of audio.cpp model-spec keys we care about.
+
+    GGUF stores key/value metadata at the front of the file.  Reading the whole
+    multi-GB checkpoint just to identify the family would be wasteful, so this
+    walks the header and stops as soon as both spec keys are found.
+    """
+    found: dict[str, str] = {}
+    try:
+        with Path(path).open("rb") as handle:
+            if handle.read(4) != b"GGUF":
+                return found
+            header = handle.read(20)
+            if len(header) != 20:
+                return found
+            version, _tensor_count, kv_count = struct.unpack("<IQQ", header)
+            if version not in (2, 3):
+                return found
+            for _ in range(min(kv_count, max_entries)):
+                key = _gguf_read_string(handle, limit=max_string)
+                raw = handle.read(4)
+                if len(raw) != 4:
+                    break
+                (value_type,) = struct.unpack("<I", raw)
+                if value_type == 8:
+                    value = _gguf_read_string(handle, limit=max_string)
+                    if key in _GGUF_TARGET_KEYS:
+                        found[key] = value
+                else:
+                    _gguf_skip_value(handle, value_type, limit=max_string)
+                if all(item in found for item in _GGUF_TARGET_KEYS):
+                    break
+    except (OSError, ValueError, EOFError, struct.error):
+        pass
+    return found
+
+
+@dataclass(frozen=True)
+class GgufTtsInfo:
+    family: str = ""
+    display_name: str = ""
+    tasks: tuple[str, ...] = ()
+    languages: tuple[str, ...] = ()
+    # ``None`` means the checkpoint did not describe its request options;
+    # an empty tuple means it explicitly supports none of them.
+    request_options: tuple[str, ...] | None = None
+
+
+def _gguf_string_list(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(
+        text
+        for text in (str(item).strip().lower() for item in value if isinstance(item, str))
+        if text
+    )
+
+
+def _gguf_request_options(spec: dict[str, Any]) -> tuple[str, ...] | None:
+    options = spec.get("options")
+    if not isinstance(options, dict):
+        return None
+    request = options.get("request")
+    if not isinstance(request, list):
+        return None
+    names: list[str] = []
+    for item in request:
+        if isinstance(item, dict):
+            name = item.get("name")
+            if isinstance(name, str) and name.strip():
+                names.append(name.strip())
+    return tuple(names)
+
+
+@lru_cache(maxsize=128)
+def _cached_gguf_tts_info(path: str, mtime_ns: int, size: int) -> GgufTtsInfo:
+    # ``mtime_ns`` / ``size`` are cache-key components only.
+    del mtime_ns, size
+    values = _read_gguf_metadata(Path(path))
+    spec: dict[str, Any] = {}
+    raw_spec = values.get("audiocpp.model_spec.json")
+    if raw_spec:
+        try:
+            parsed = json.loads(raw_spec)
+        except (TypeError, json.JSONDecodeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            spec = parsed
+    family = str(values.get("audiocpp.model_spec.family") or spec.get("family") or "").strip()
+    display_name = str(spec.get("display_name") or "").strip()
+    return GgufTtsInfo(
+        family=family,
+        display_name=display_name,
+        tasks=_gguf_string_list(spec.get("tasks")),
+        languages=_gguf_string_list(spec.get("languages")),
+        request_options=_gguf_request_options(spec),
+    )
+
+
+def gguf_tts_info(path: Path) -> GgufTtsInfo:
+    """Family / tasks / languages embedded by audio.cpp in a TTS checkpoint."""
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return GgufTtsInfo()
+    return _cached_gguf_tts_info(str(Path(path)), stat.st_mtime_ns, stat.st_size)
 
 
 def audio_models_root(models_root: Path) -> Path:
     return Path(models_root) / AUDIO_MODEL_DIR
 
 
+def clone_models_root(models_root: Path) -> Path:
+    return audio_models_root(models_root) / TTS_MODEL_DIR
+
+
+def discover_clone_models(models_root: Path) -> list[AudioModel]:
+    """All clone-capable TTS checkpoints under ``audio_models/tts``.
+
+    Each immediate subdirectory is one model.  The family and task list come
+    from the GGUF header written by audio.cpp, so variants such as
+    IndexTTS2.5 and CosyVoice3 can be offered side by side without a hard-coded
+    folder table.  Directories without weights are ignored; an empty result is
+    reported as a missing model with the role path in its detail.
+    """
+    root = clone_models_root(models_root)
+    try:
+        candidates = sorted(
+            (item for item in root.iterdir() if item.is_dir() and not item.name.startswith(".")),
+            key=lambda item: item.name.lower(),
+        )
+    except OSError:
+        return []
+    models: list[AudioModel] = []
+    for directory in candidates:
+        weights = _gguf_files(directory)
+        if not weights:
+            continue
+        info = gguf_tts_info(_preferred_weight(weights))
+        model = AudioModel(
+            key="clone",
+            name=directory.name,
+            directory=directory.name,
+            root=root,
+            display_name=info.display_name or directory.name,
+            family=info.family,
+            tasks=info.tasks,
+            languages=info.languages,
+            request_options=info.request_options,
+        )
+        if not model.clone_supported:
+            continue
+        models.append(model)
+    return models
+
+
+def _default_clone_model(models: list[AudioModel]) -> AudioModel | None:
+    preferred = next(
+        (item for item in models if item.directory.casefold() == DEFAULT_CLONE_MODEL_DIR.casefold()),
+        None,
+    )
+    return preferred or (models[0] if models else None)
+
+
+def resolve_clone_model(models_root: Path, directory: str = "") -> AudioModel:
+    models = discover_clone_models(models_root)
+    wanted = str(directory or "").strip()
+    if wanted:
+        # Only a bare directory name is accepted: the API must not become a way
+        # to point audio.cpp at an arbitrary folder outside audio_models/tts.
+        if wanted in {".", ".."} or any(sep in wanted for sep in ("/", "\\")) or Path(wanted).name != wanted:
+            raise AudioError("音色克隆模型名称无效", "AUDIO_MODEL_UNKNOWN", wanted)
+        match = next((item for item in models if item.directory.casefold() == wanted.casefold()), None)
+        if match is not None:
+            return match
+        target = clone_models_root(models_root) / wanted
+        if target.is_dir():
+            raise AudioError(
+                f"音色克隆模型目录中没有 GGUF 权重：{wanted}",
+                "AUDIO_MODEL_MISSING",
+                f"请把 .gguf 权重放到 {target}",
+            )
+        raise AudioError(
+            f"未知的音色克隆模型：{wanted}",
+            "AUDIO_MODEL_UNKNOWN",
+            f"可选模型位于 {clone_models_root(models_root)}",
+        )
+    default = _default_clone_model(models)
+    if default is not None:
+        return default
+    raise AudioError(
+        "未检测到音色克隆模型",
+        "AUDIO_MODEL_MISSING",
+        f"请把 TTS 模型目录放到 {clone_models_root(models_root)}（每个模型一个子目录，内含 .gguf 权重）",
+    )
+
+
 def resolve_models(models_root: Path) -> dict[str, AudioModel]:
     root = audio_models_root(models_root)
+    clones = discover_clone_models(models_root)
+    default = _default_clone_model(clones) or AudioModel(
+        "clone", DEFAULT_CLONE_MODEL_DIR, DEFAULT_CLONE_MODEL_DIR, clone_models_root(models_root)
+    )
     return {
         "asr": AudioModel("asr", "Qwen3-ASR-1.7B-GGUF", ASR_MODEL_DIR, root),
         "aligner": AudioModel(
             "aligner", "Qwen3-ForcedAligner-0.6B-GGUF", ALIGNER_MODEL_DIR, root
         ),
-        "clone": AudioModel("clone", "IndexTTS2.5-GGUF", CLONE_MODEL_DIR, root),
+        "clone": default,
     }
 
 
 def models_public(models_root: Path) -> dict[str, Any]:
-    models = resolve_models(models_root)
     root = audio_models_root(models_root)
+    tts_root = clone_models_root(models_root)
+    clones = discover_clone_models(models_root)
+    default = _default_clone_model(clones) or AudioModel(
+        "clone", DEFAULT_CLONE_MODEL_DIR, DEFAULT_CLONE_MODEL_DIR, tts_root
+    )
     return {
         "root": str(root),
         "rootExists": root.is_dir(),
-        "asr": models["asr"].as_dict(),
-        "aligner": models["aligner"].as_dict(),
-        "clone": models["clone"].as_dict(),
+        "ttsRoot": str(tts_root),
+        "ttsRootExists": tts_root.is_dir(),
+        "asr": AudioModel("asr", "Qwen3-ASR-1.7B-GGUF", ASR_MODEL_DIR, root).as_dict(),
+        "aligner": AudioModel(
+            "aligner", "Qwen3-ForcedAligner-0.6B-GGUF", ALIGNER_MODEL_DIR, root
+        ).as_dict(),
+        "clone": default.as_dict(),
+        "clones": [item.as_dict() for item in clones],
     }
 
 
@@ -265,40 +568,46 @@ def build_clone_argv(
     out_path: Path,
     language: str,
     backend: str,
+    family: str = "",
     seed: int | None = None,
     chunk_size: int = 150,
+    request_options: Iterable[str] | None = None,
 ) -> list[str]:
     # See build_asr_argv: accept the dependency's display label here too, so an
     # imported/retried job stored before the normalisation still runs.
     backend = str(backend or "cpu").strip().lower()
-    argv = [
-        str(exe),
-        "--task",
-        "clon",
-        "--family",
-        "index_tts2",
-        "--model",
-        str(model_dir),
-        "--backend",
-        backend,
-        "--voice-ref",
-        str(reference_path),
-        "--text",
-        text,
-        "--out",
-        str(out_path),
-        "--out-format",
-        "pcm16",
-        "--text-chunk-size",
-        str(max(40, int(chunk_size))),
-        "--text-chunk-mode",
-        "default",
-        "--request-option",
-        "interval_silence_ms=200",
-    ]
-    if language and language != "auto":
+    argv = [str(exe), "--task", "clon"]
+    if family:
+        argv.extend(["--family", family])
+    argv.extend(
+        [
+            "--model",
+            str(model_dir),
+            "--backend",
+            backend,
+            "--voice-ref",
+            str(reference_path),
+            "--text",
+            text,
+            "--out",
+            str(out_path),
+            "--out-format",
+            "pcm16",
+            "--text-chunk-size",
+            str(max(40, int(chunk_size))),
+            "--text-chunk-mode",
+            "default",
+        ]
+    )
+    # ``interval_silence_ms`` is an IndexTTS-specific request option.  Other
+    # families (CosyVoice3, …) reject unknown request options outright, so only
+    # pass it when the model's embedded spec advertises it (or when the
+    # checkpoint is too old to describe its options and IndexTTS is assumed).
+    if clone_option_supported(family, request_options, "interval_silence_ms"):
+        argv.extend(["--request-option", "interval_silence_ms=200"])
+    if language and language != "auto" and clone_option_supported(family, request_options, "language"):
         argv.extend(["--language", language])
-    if seed is not None:
+    if seed is not None and clone_option_supported(family, request_options, "seed"):
         argv.extend(["--seed", str(int(seed))])
     return argv
 

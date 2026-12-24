@@ -31,10 +31,32 @@
 > 视频 VAE / 音频 VAE 状态，依赖缺失时阻断开始与继续生成；公共依赖展示与必读弹窗抽到
 > `web/src/components/models/`。
 >
-> 验证：`pytest` **1423 passed**；`tsc --noEmit` 0 error；`build.ps1 -Version 0.17.1`
-> 完整流水线通过，冒烟 `/api/health` 为 `version 0.17.1`；安装包
-> `TelaDesktop-Setup-0.17.1.exe` 23,098,912 字节，
-> SHA256 `5639A86DB404D7E249343C980903806F35464D95BB96286B03A5C9FDBD03522C`。
+> 同版本再次重打包（2026-12-24）升级音色克隆页：模型检测路径改为
+> `{TELA_MODELS}/audio_models/tts/<模型目录>/`，扫描每个子目录并从 GGUF 头的
+> `audiocpp.model_spec.*` 读取家族 / 任务 / 语言 / `options.request`，只列出支持
+> `clone` 的模型；页面新增「克隆模型」下拉框，切换后语言列表随之更新。
+> `/api/audio/status` 返回 `models.clones`，`POST /api/audio/clone` 支持 `model`，任务
+> `spec.cloneModel` / `family` 供重试与队列导入沿用。旧顶层
+> `audio_models/IndexTTS2.5-GGUF` 不再识别。
+>
+> 首次重打包后实测选择 CosyVoice3 报 `unknown CosyVoice3 request option:
+> interval_silence_ms`，随后又暴露出 `--language` 也不被 CosyVoice3 接受；已改为按模型
+> 规格裁剪 `interval_silence_ms` / `--language` / `--seed`（无规格的旧模型按 IndexTTS2
+> 兼容），CosyVoice3 语言由模型自行识别，界面在模型不支持时禁用语言 / 种子输入。真实
+> `CosyVoice3-GGUF` 与 `IndexTTS2.5-GGUF` 冒烟均退出码 0 并生成非空 WAV。
+>
+> 同一轮又修复两个问题：① 引擎缺失 / 无法启动属于预检错误（任务从未真正开始），
+> `JOB_ENGINE_MISSING` / `JOB_ENGINE_UNAVAILABLE` 不再发 Windows「渲染失败」通知，
+> 避免旧的 / 未启动渲染任务无故弹出系统通知；② 作品库扫描把音频任务的字符串
+> `spec.model` 当作对象，抛 `AttributeError` 导致启动索引失败，现按字段类型安全读取
+> `model` / `output` / `prompt`。详情见 `docs/release-0.17.1.md`。
+>
+> 验证：`pytest` **1433 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1798 modules，
+> bundle `index-w0ckQdoE.js` 945.77 kB / `index-lD8ny4pL.css` 126.98 kB）；
+> `build.ps1 -Version 0.17.1` 完整流水线通过，冒烟 `/api/health` 为 `version 0.17.1`；
+> 用安装版真实任务数据在临时作品库扫描 95 项全部成功；安装包
+> `TelaDesktop-Setup-0.17.1.exe` 23,112,307 字节，
+> SHA256 `C51D71E67CEA76B2C87DD70FBB4CF82A39DBD35994AC1E7112F2758B0D8BE6C8`。
 
 ---
 

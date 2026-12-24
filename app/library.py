@@ -28,6 +28,21 @@ from .util import now_iso
 
 log = logging.getLogger(__name__)
 
+
+def _job_spec_section(job: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    """Return a nested spec object, or an empty object for audio/legacy jobs.
+
+    Audio specs reuse ``spec.model`` as a path string while render specs use it
+    as an object; non-dict sections must not crash the whole library scan.
+    """
+    if not isinstance(job, dict):
+        return {}
+    spec = job.get("spec")
+    if not isinstance(spec, dict):
+        return {}
+    value = spec.get(key)
+    return value if isinstance(value, dict) else {}
+
 INDEXABLE_EXTS = {
     ".png",
     ".jpg",
@@ -278,9 +293,9 @@ class LibraryStore:
             spec = job.get("spec") or {}
             if isinstance(spec, dict):
                 mode = str(spec.get("mode") or "")
-                seed = (spec.get("output") or {}).get("seed")
-                model = str((spec.get("model") or {}).get("checkpoint") or "")
-                prompt = str((spec.get("prompt") or {}).get("text") or "")
+                seed = _job_spec_section(job, "output").get("seed")
+                model = str(_job_spec_section(job, "model").get("checkpoint") or "")
+                prompt = str(_job_spec_section(job, "prompt").get("text") or "")
         existing = conn.execute("SELECT favorite, tags FROM items WHERE id = ?", (key,)).fetchone()
         conn.execute(
             """
@@ -332,11 +347,12 @@ class LibraryStore:
             "indexedAt": now_iso(),
         }
         if job:
+            spec = job.get("spec")
             payload.update(
                 {
                     "jobId": job.get("id"),
-                    "mode": (job.get("spec") or {}).get("mode"),
-                    "seed": ((job.get("spec") or {}).get("output") or {}).get("seed"),
+                    "mode": spec.get("mode") if isinstance(spec, dict) else "",
+                    "seed": _job_spec_section(job, "output").get("seed"),
                     "argv": job.get("argv") or [],
                     "engine": job.get("engineVersion"),
                     "elapsedS": job.get("durationS"),

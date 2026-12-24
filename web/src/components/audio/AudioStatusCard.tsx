@@ -9,7 +9,7 @@ export type AudioModelKey = "asr" | "aligner" | "clone";
 const MODEL_LABEL: Record<AudioModelKey, string> = {
   asr: "Qwen3-ASR-1.7B-GGUF",
   aligner: "Qwen3-ForcedAligner-0.6B-GGUF",
-  clone: "IndexTTS2.5-GGUF",
+  clone: "TTS 模型",
 };
 
 /**
@@ -33,9 +33,13 @@ export function AudioStatusCard({
 }) {
   const dep = status?.dependency;
   const depOk = dep?.state === "ok";
-  const missing = models.filter((key) => status && !status.models[key].installed);
-  const optionalMissing = optional.filter((key) => status && !status.models[key].installed);
-  const allModels = models.every((key) => status?.models[key].installed);
+  const cloneModels = status?.models.clones ?? [];
+  const cloneInstalled = cloneModels.some((item) => item.installed);
+  const isInstalled = (key: AudioModelKey) =>
+    key === "clone" ? cloneInstalled : Boolean(status?.models[key].installed);
+  const missing = models.filter((key) => status && !isInstalled(key));
+  const optionalMissing = optional.filter((key) => status && !isInstalled(key));
+  const allModels = models.every((key) => isInstalled(key));
   const shown = [...models, ...optional.filter((key) => !models.includes(key))];
 
   return (
@@ -56,7 +60,9 @@ export function AudioStatusCard({
               </Badge>
             </div>
           </div>
-          <p className="card-subtitle">audio.cpp 与音频模型位于模型根目录的 audio_models 下</p>
+          <p className="card-subtitle">
+            audio.cpp 与音频模型位于模型根目录的 audio_models 下，音色克隆模型放在 audio_models/tts
+          </p>
         </div>
       </header>
       <CardBody>
@@ -73,14 +79,52 @@ export function AudioStatusCard({
           <KeyValue label="模型目录" mono>
             <span title={status?.models.root}>{status?.models.root || "—"}</span>
           </KeyValue>
+          {shown.includes("clone") && (
+            <KeyValue label="TTS 模型目录" mono>
+              <span title={status?.models.ttsRoot}>{status?.models.ttsRoot || "—"}</span>
+            </KeyValue>
+          )}
         </div>
 
         {status && (
           <div className="audio-model-list">
-            {shown.map((key) => {
-              const model = status.models[key];
+            {shown.flatMap((key) => {
               const isOptional = optional.includes(key) && !models.includes(key);
-              return (
+              if (key === "clone") {
+                if (!cloneModels.length) {
+                  return [
+                    <div className="audio-model-row" key="clone-empty">
+                      <div>
+                        <strong>{MODEL_LABEL.clone}</strong>
+                        <div className="muted small mono">{status.models.ttsRoot}</div>
+                      </div>
+                      <Badge tone={isOptional ? "neutral" : "warn"}>
+                        {isOptional ? "可选未安装" : "缺失"}
+                      </Badge>
+                    </div>,
+                  ];
+                }
+                return cloneModels.map((model) => (
+                  <div className="audio-model-row" key={`clone-${model.directory}`}>
+                    <div>
+                      <strong>{model.displayName || model.directory}</strong>
+                      {model.displayName && model.displayName !== model.directory && (
+                        <span className="muted small"> · {model.directory}</span>
+                      )}
+                      <div className="muted small mono">{model.path}</div>
+                    </div>
+                    <Badge tone={model.installed ? "success" : "warn"}>
+                      {model.installed
+                        ? model.files.length
+                          ? `${model.files.length} 个权重`
+                          : "已就绪"
+                        : "缺失"}
+                    </Badge>
+                  </div>
+                ));
+              }
+              const model = status.models[key];
+              return [
                 <div className="audio-model-row" key={key}>
                   <div>
                     <strong>{MODEL_LABEL[key]}</strong>
@@ -95,8 +139,8 @@ export function AudioStatusCard({
                         ? "可选未安装"
                         : "缺失"}
                   </Badge>
-                </div>
-              );
+                </div>,
+              ];
             })}
           </div>
         )}
@@ -107,8 +151,18 @@ export function AudioStatusCard({
         )}
         {!loading && missing.length > 0 && (
           <p className="field-hint">
-            缺少 {missing.map((key) => MODEL_LABEL[key]).join("、")}。请把对应模型目录放入{" "}
-            <code className="mono">{status?.models.root}</code>，ASR 与音色克隆各需要独立目录。
+            缺少 {missing.map((key) => MODEL_LABEL[key]).join("、")}。
+            {missing.includes("clone") && (
+              <>
+                {" "}音色克隆模型请放到 <code className="mono">{status?.models.ttsRoot}</code>
+                （每个模型一个子目录，内含 GGUF 权重）。
+              </>
+            )}
+            {missing.some((key) => key !== "clone") && (
+              <>
+                {" "}其余模型请放入 <code className="mono">{status?.models.root}</code>。
+              </>
+            )}
           </p>
         )}
         {!loading && missing.length === 0 && optionalMissing.length > 0 && (

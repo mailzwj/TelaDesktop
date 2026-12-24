@@ -189,7 +189,9 @@ def test_audio_status_reports_dependency_and_models(api) -> None:
     body = client.get("/api/audio/status").json()
     assert body["dependency"]["key"] == "audio"
     assert body["models"]["root"].endswith("audio_models")
+    assert body["models"]["ttsRoot"].endswith(("audio_models/tts", "audio_models\\tts"))
     assert body["models"]["asr"]["installed"] is False
+    assert body["models"]["clones"] == []
     assert "renderBusy" in body
 
 
@@ -198,3 +200,27 @@ def test_audio_asr_with_missing_source_is_rejected(api) -> None:
     response = client.post("/api/audio/asr", json={"sourcePath": "missing.wav"})
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "AUDIO_SOURCE_MISSING"
+
+
+def test_audio_clone_forwards_selected_model(api, monkeypatch) -> None:
+    client, ctx, _tmp = api
+    captured: dict[str, object] = {}
+
+    def fake_submit_clone(reference_path, text, **kwargs):
+        captured.update({"referencePath": reference_path, "text": text, **kwargs})
+        return {"id": "clone-model-test", "status": "queued", "mode": "audio-clone"}
+
+    monkeypatch.setattr(ctx.audio, "submit_clone", fake_submit_clone)
+    response = client.post(
+        "/api/audio/clone",
+        json={
+            "referencePath": "ref.wav",
+            "text": "你好",
+            "language": "ko",
+            "model": "CosyVoice3-GGUF",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["job"]["id"] == "clone-model-test"
+    assert captured["model"] == "CosyVoice3-GGUF"
+    assert captured["language"] == "ko"

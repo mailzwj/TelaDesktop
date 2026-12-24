@@ -501,20 +501,25 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   Qwen3-ForcedAligner 模型，且必须明确指定一个对齐器支持的语言（不能用自动检测）。
   没有对齐器时不会生成伪造的时间轴。
 - **音色克隆**（`#/audio/clone`）：上传参考音色（建议 5–15 秒、单人、无背景音乐），
-  填写最多 1000 字的目标文本，用 IndexTTS2.5 合成参考音色的朗读，输出 WAV。
-  长文本由 audio.cpp 分段合成并合并，过程中可在队列里取消。
+  填写最多 1000 字的目标文本，用 audio.cpp 合成参考音色的朗读，输出 WAV。
+  长文本由 audio.cpp 分段合成并合并，过程中可在队列里取消。页面上的「克隆模型」下拉框
+  会列出 `audio_models/tts/` 下全部支持克隆的模型（如 IndexTTS2.5、CosyVoice3），切换后
+  语言选项随模型的 `languages` 更新；模型不接受语言或种子参数时对应控件会禁用（例如
+  CosyVoice3 由模型自行识别语言），命令行只传模型声明支持的参数。任务会记录所选模型。
 - **模型目录**：固定为 `{TELA_MODELS}/audio_models/`，逐个目录放置：
-  `Qwen3-ASR-1.7B-GGUF/`、`Qwen3-ForcedAligner-0.6B-GGUF/`（可选）、
-  `IndexTTS2.5-GGUF/`。页面上的「运行环境」卡片会逐项显示缺失的目录与路径。
+  `Qwen3-ASR-1.7B-GGUF/`、`Qwen3-ForcedAligner-0.6B-GGUF/`（可选）；
+  音色克隆模型放在 `audio_models/tts/` 下，每个模型一个子目录，例如
+  `tts/IndexTTS2.5-GGUF/`、`tts/CosyVoice3-GGUF/`（内含 `.gguf` 权重）。
+  页面上的「运行环境」卡片会列出每个已检测到的克隆模型、缺失的目录与路径。
 - **依赖**：audio.cpp 与 FFmpeg 都是必需项（FFmpeg 负责提取 / 规范化音频）。
   audio.cpp 可在设置 → 依赖中一键安装或指定本地目录；未安装时识别 / 克隆按钮不可用。
 - **产物**：`{TELA_OUTPUT_DIR}/audio/asr/<jobId>/`（`transcript.txt` / `transcript.srt`、
   `source.wav`、`meta.json`）与 `{TELA_OUTPUT_DIR}/audio/clone/<jobId>/`（`output.wav`、
   `reference.wav`、`meta.json`）。任务与 tela 渲染共用串行队列和 GPU 互斥；音频任务
   不产生采样预览，在队列详情里查看日志与产物。
-- **限制**：首版不内置音频模型下载中心，模型需要自行放入 `audio_models`；IndexTTS2.5
-  权重受 bilibili Model Use License 约束，商用前请查看上游许可。SRT 时间戳模式当前固定使用
-  15 秒分窗（未启用 VAD 分窗），时间轴精度取决于模型对齐质量。
+- **限制**：首版不内置音频模型下载中心，模型需要自行放入 `audio_models`；各模型权重受
+  其上游许可约束（例如 IndexTTS2.5 为 bilibili Model Use License），商用前请查看上游许可。
+  SRT 时间戳模式当前固定使用 15 秒分窗（未启用 VAD 分窗），时间轴精度取决于模型对齐质量。
 
 ## 本地服务（tela serve）
 
@@ -661,8 +666,9 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 - **重试**：从失败的 Spec 复制出一个新任务；不覆盖原任务记录。
 - **批量 seed**：`POST /api/jobs/batch` 可以按递增 seed 一次入队最多 50 个任务，
   整批共用一次校验，任一条阻断则整批拒绝。要扫步数 / 采样器 / 尺寸 / CFG，见下面「批量生成」。
-- **通知**：任务结束（成功 / 失败 / 取消）时发应用内提示（toast）。没有 Windows 系统通知
-  与提示音，也没有通知开关。
+- **通知**：任务结束（成功 / 失败 / 取消）时发应用内提示（toast）；窗口不在前台时另发
+  Windows 系统通知，可在「设置 → 通用」关闭。引擎未安装 / 无法启动这类预检错误不会触发
+  系统通知，只记录在任务错误里。
 - **崩溃恢复**：应用重启时，`running` 但进程已消失的任务标记为 `interrupted`，不自动重跑。
 
 产物文件会记录在任务的 `artifacts` 里，并自动进入作品库索引。
@@ -828,7 +834,8 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   预编码数据，清掉只影响下一次生成的耗时。缓存路径指到盘根、或者包含了数据根 / 模型根 / 输出目录时，
   清理会被拒绝（防止设置写错时误删用户资料）。
 - **通知**：任务结束且窗口不在前台时会发一条 Windows 通知，任务栏同时显示进度条；失败时进度条变红。
-  可在「设置 → 通用 → 任务结束时发送 Windows 通知」关闭。
+  可在「设置 → 通用 → 任务结束时发送 Windows 通知」关闭。引擎缺失 / 无法启动属于预检错误
+  （任务从未真正开始渲染），只写入任务错误，不弹系统通知。
 
 ## 启动失败排查
 

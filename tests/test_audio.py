@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import struct
 import threading
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,62 @@ def _settings(tmp_path: Path) -> SettingsStore:
     return store
 
 
+def _gguf(path: Path, spec: dict[str, Any] | None = None, *, family: str = "") -> None:
+    """Write a header-only GGUF carrying audio.cpp's model-spec metadata."""
+    values: dict[str, str] = {}
+    if family:
+        values["audiocpp.model_spec.family"] = family
+    if spec is not None:
+        values["audiocpp.model_spec.json"] = json.dumps(spec)
+    payload = bytearray(b"GGUF")
+    payload += struct.pack("<IQQ", 3, 0, len(values))
+    for key, value in values.items():
+        raw = key.encode("utf-8")
+        payload += struct.pack("<Q", len(raw)) + raw
+        payload += struct.pack("<I", 8)
+        raw = value.encode("utf-8")
+        payload += struct.pack("<Q", len(raw)) + raw
+    path.write_bytes(bytes(payload))
+
+
+def _tts_model(
+    root: Path,
+    directory: str,
+    *,
+    family: str,
+    name: str = "",
+    tasks: tuple[str, ...] = ("tts", "clone"),
+    languages: tuple[str, ...] = ("zh", "en"),
+    request_options: tuple[str, ...] | None = None,
+) -> Path:
+    target = root / audio.TTS_MODEL_DIR / directory
+    target.mkdir(parents=True, exist_ok=True)
+    spec: dict[str, Any] = {
+        "family": family,
+        "display_name": name or directory,
+        "tasks": list(tasks),
+        "languages": list(languages),
+    }
+    if request_options is not None:
+        spec["options"] = {"request": [{"name": option} for option in request_options]}
+    _gguf(target / "model-q8_0.gguf", spec, family=family)
+    return target
+
+
 def _models(tmp_path: Path) -> Path:
     root = tmp_path / "models" / "audio_models"
-    for name in (audio.ASR_MODEL_DIR, audio.ALIGNER_MODEL_DIR, audio.CLONE_MODEL_DIR):
+    for name in (audio.ASR_MODEL_DIR, audio.ALIGNER_MODEL_DIR):
         target = root / name
         target.mkdir(parents=True)
         (target / "model-q8_0.gguf").write_bytes(b"GGUF")
+    _tts_model(
+        root,
+        audio.DEFAULT_CLONE_MODEL_DIR,
+        family="index_tts2",
+        name="IndexTTS2",
+        languages=("zh", "en", "ja", "es", "ar"),
+        request_options=("text", "language", "interval_silence_ms", "text_chunk_size", "text_chunk_mode", "seed"),
+    )
     return root
 
 
@@ -38,6 +89,48 @@ def test_models_public_reports_installed_weights(tmp_path: Path) -> None:
     assert public["clone"]["installed"] is True
     assert public["asr"]["files"][0].endswith("model-q8_0.gguf")
     assert public["root"].endswith("audio_models")
+    assert Path(public["ttsRoot"]).name == "tts"
+    assert Path(public["ttsRoot"]).parent.name == "audio_models"
+    assert public["clones"][0]["directory"] == audio.DEFAULT_CLONE_MODEL_DIR
+    assert public["clones"][0]["family"] == "index_tts2"
+    assert public["clones"][0]["languages"] == ["zh", "en", "ja", "es", "ar"]
+    assert "interval_silence_ms" in public["clones"][0]["requestOptions"]
+
+
+def test_clone_models_are_discovered_under_tts_only(tmp_path: Path) -> None:
+    _models(tmp_path)
+    root = tmp_path / "models" / "audio_models"
+    legacy = root / audio.DEFAULT_CLONE_MODEL_DIR
+    legacy.mkdir()
+    (legacy / "model-q8_0.gguf").write_bytes(b"GGUF")
+    _tts_model(
+        root,
+        "CosyVoice3-GGUF",
+        family="cosyvoice3",
+        name="CosyVoice3",
+        languages=("zh", "en", "ko"),
+    )
+    public = audio.models_public(tmp_path / "models")
+    directories = [item["directory"] for item in public["clones"]]
+    assert directories == ["CosyVoice3-GGUF", audio.DEFAULT_CLONE_MODEL_DIR]
+    # The old top-level location is no longer picked up as a TTS model.
+    assert public["clone"]["directory"] == audio.DEFAULT_CLONE_MODEL_DIR
+    assert public["clone"]["family"] == "index_tts2"
+
+
+def test_clone_model_selection_rejects_unknown_and_traversal(tmp_path: Path) -> None:
+    _models(tmp_path)
+    _tts_model(tmp_path / "models" / "audio_models", "CosyVoice3-GGUF", family="cosyvoice3")
+    models = audio.discover_clone_models(tmp_path / "models")
+    selected = audio.resolve_clone_model(tmp_path / "models", "cosyvoice3-gguf")
+    assert selected.family == "cosyvoice3"
+    assert [item.directory for item in models] == ["CosyVoice3-GGUF", audio.DEFAULT_CLONE_MODEL_DIR]
+    with pytest.raises(audio.AudioError) as exc:
+        audio.resolve_clone_model(tmp_path / "models", "../outside")
+    assert exc.value.code == "AUDIO_MODEL_UNKNOWN"
+    with pytest.raises(audio.AudioError) as exc:
+        audio.resolve_clone_model(tmp_path / "models", "missing-model")
+    assert exc.value.code == "AUDIO_MODEL_UNKNOWN"
 
 
 def test_missing_model_is_an_actionable_error(tmp_path: Path) -> None:
@@ -131,6 +224,7 @@ def test_clone_argv_uses_reference_and_chunking(tmp_path: Path) -> None:
         out_path=tmp_path / "out.wav",
         language="zh",
         backend="CUDA",
+        family="index_tts2",
         seed=7,
         chunk_size=150,
     )
@@ -141,6 +235,41 @@ def test_clone_argv_uses_reference_and_chunking(tmp_path: Path) -> None:
     assert argv[argv.index("--text-chunk-size") + 1] == "150"
     assert argv[argv.index("--seed") + 1] == "7"
     assert argv[argv.index("--out-format") + 1] == "pcm16"
+    assert "interval_silence_ms=200" in argv
+
+
+def test_clone_argv_omits_family_unsupported_request_options(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CosyVoice3-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="你好",
+        out_path=tmp_path / "out.wav",
+        language="zh",
+        backend="cuda",
+        family="cosyvoice3",
+        seed=7,
+        request_options=("text_chunk_size", "text_chunk_mode"),
+    )
+    assert "interval_silence_ms=200" not in argv
+    assert "--language" not in argv
+    assert "--seed" not in argv
+    assert argv[argv.index("--text-chunk-size") + 1] == "150"
+    assert argv[argv.index("--family") + 1] == "cosyvoice3"
+
+
+def test_clone_argv_omits_unknown_family_for_cli_autodetect(tmp_path: Path) -> None:
+    argv = audio.build_clone_argv(
+        exe=tmp_path / "audiocpp_cli.exe",
+        model_dir=tmp_path / "models" / "CustomTTS-GGUF",
+        reference_path=tmp_path / "ref.wav",
+        text="hello",
+        out_path=tmp_path / "out.wav",
+        language="auto",
+        backend="cpu",
+    )
+    assert "--family" not in argv
+    assert argv[argv.index("--model") + 1] == str(tmp_path / "models" / "CustomTTS-GGUF")
 
 
 def test_parse_words_accepts_sample_offsets() -> None:
@@ -323,6 +452,52 @@ def test_runner_clone_job_writes_wav(tmp_path: Path, monkeypatch) -> None:
     assert out_dir == tmp_path / "out" / "audio" / "clone" / job["id"]
     assert (out_dir / "output.wav").read_bytes() == b"RIFF"
     assert (out_dir / "reference.wav").is_file()
+
+
+def test_runner_clone_uses_selected_tts_model(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    _tts_model(
+        tmp_path / "models" / "audio_models",
+        "CosyVoice3-GGUF",
+        family="cosyvoice3",
+        name="CosyVoice3",
+        languages=("zh", "en", "ko"),
+        request_options=("text_chunk_size", "text_chunk_mode", "seed"),
+    )
+    runner, store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    job = runner.submit_clone(str(reference), "你好", language="ko", model="CosyVoice3-GGUF", seed=7)
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    spec = finished["spec"]
+    assert spec["cloneModel"] == "CosyVoice3-GGUF"
+    assert spec["family"] == "cosyvoice3"
+    assert spec["requestOptions"] == ["text_chunk_size", "text_chunk_mode", "seed"]
+    assert spec["language"] == "auto"
+    assert spec["model"].endswith("CosyVoice3-GGUF")
+    argv = finished["argv"]
+    assert argv[argv.index("--family") + 1] == "cosyvoice3"
+    assert "--language" not in argv
+    assert argv[argv.index("--seed") + 1] == "7"
+    assert "interval_silence_ms=200" not in argv
+
+
+def test_runner_clone_rejects_language_unsupported_by_selected_model(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    runner, _store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(str(reference), "你好", language="ko", model=audio.DEFAULT_CLONE_MODEL_DIR)
+    assert exc.value.code == "AUDIO_LANGUAGE_UNSUPPORTED"
+
+
+def test_runner_clone_rejects_unknown_model(tmp_path: Path, monkeypatch) -> None:
+    reference = tmp_path / "ref.wav"
+    reference.write_bytes(b"RIFF")
+    runner, _store = _runner(tmp_path, monkeypatch, kind="audio-clone")
+    with pytest.raises(JobError) as exc:
+        runner.submit_clone(str(reference), "你好", model="Missing-GGUF")
+    assert exc.value.code == "AUDIO_MODEL_UNKNOWN"
 
 
 def test_runner_clone_rejects_long_text(tmp_path: Path, monkeypatch) -> None:

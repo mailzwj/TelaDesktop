@@ -497,6 +497,15 @@ class JobRunner:
         """Best-effort system notification; a failure must never fail the job."""
         if not self._notify_enabled():
             return
+        # "No engine" / "cannot start engine" are preflight configuration
+        # errors: no render ever ran.  Surface them in the queue (or the in-app
+        # toast) but do not pop a "render failed" Windows notification, which
+        # is what made stale/unattended jobs look like a random failure.
+        if status == "failed" and str((error or {}).get("code") or "") in {
+            "JOB_ENGINE_MISSING",
+            "JOB_ENGINE_UNAVAILABLE",
+        }:
+            return
         try:
             job = self.store.get(job_id)
             title, body, is_error = notify_module.job_message(

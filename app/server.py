@@ -185,6 +185,8 @@ class AudioClonePayload(BaseModel):
     language: str = "auto"
     title: str = ""
     seed: int | None = None
+    # Directory name under ``audio_models/tts``; empty selects the default.
+    model: str = ""
 
 
 class AudioSavePayload(BaseModel):
@@ -2203,6 +2205,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 language=payload.language,
                 title=payload.title,
                 seed=payload.seed,
+                model=payload.model,
             )
         )
         return {"job": job}
