@@ -23,12 +23,14 @@
 - **旧值保留**：当前值不在扫描结果里时，按钮与弹窗显示「旧值，请重选」/「未在模型目录中」，
   不改写 Spec；可点「清除选择」。LoRA 的 legacy `none` 仍正常显示。
 - **键盘**：搜索框自动聚焦；↑↓、Home / End、Enter 选中、Esc 关闭。
+- **故事板全局素材行修复**：侧栏 480px 下，「仅提示词」+ 尺寸修饰 + 4 个操作按钮原先会超出卡片，
+  最右侧「删除」被裁切；现改为两行网格（操作按钮固定在第一行，可选控件下移），删除按钮不再越界。
 
 ## 验证
 
 - 后端 `pytest`：**1467 passed**（新增 `tests/test_modelprefs.py`）。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build` 通过（1803 modules；`index-BNlvpGPG.js` 968,039 B / `index-Cp517qj4.css` 131,863 B）。
+- `pnpm build` 通过（1803 modules；`index-DppIEqSY.js` 968,039 B / `index-CBXf6qqx.css` 132,277 B）。
 - `build.ps1 -Version 0.18.1` 完整流水线通过：前端、PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 - **尚未执行**：真实 GUI 点击走查（搜索 / 分类 / 收藏 / 重启保留 / 故事板取值）；本次只做了自动化与构建验证。
@@ -37,7 +39,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.18.1.exe` | 23,122,555 B | `513E9565A87824A6F7C646DA5D99FC04665FF0671EFA937CAE86205880D01AEB` |
+| `dist\TelaDesktop-Setup-0.18.1.exe` | 23,123,716 B | `A8FD05DB27833EEC92251D7A6DE38212D5A6892DF5AA74B2CF20F420832D0F43` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（SHA256 相同）。
 安装包未内置 tela 引擎与任何模型。

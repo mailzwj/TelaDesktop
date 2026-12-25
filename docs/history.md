@@ -25,14 +25,16 @@
 > 写入 Spec 的值、校验、命令生成不变；新增 `app/modelprefs.py` 与
 > `GET /api/models/prefs`、`POST /api/models/favorite`，收藏存 `config/model-prefs.json`。
 > 不可加载的 checkpoint 默认隐藏并提供开关；LoRA 保持单选；`none` 旧值仍可显示。
+> 并含故事板全局素材行修复：侧栏 480px 下「仅提示词」+ 尺寸修饰 + 4 个操作按钮超出卡片导致
+> 「删除」被裁切；改为两行网格，可选控件下移（`dfbaff3`）。
 >
 > 验证：`pytest` **1467 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1803 modules，
-> `index-BNlvpGPG.js` 968,039 B / `index-Cp517qj4.css` 131,863 B）；
+> `index-DppIEqSY.js` 968,039 B / `index-CBXf6qqx.css` 132,277 B）；
 > `build.ps1 -Version 0.18.1` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；
 > 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 >
-> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,122,555 B，SHA256
-> `513E9565A87824A6F7C646DA5D99FC04665FF0671EFA937CAE86205880D01AEB`），
+> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,123,716 B，SHA256
+> `A8FD05DB27833EEC92251D7A6DE38212D5A6892DF5AA74B2CF20F420832D0F43`），
 > 同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（同 SHA256）；
 > 未内置引擎；详见 `docs/release-0.18.1.md`。
 
