@@ -943,6 +943,8 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | --- | --- | --- |
 | GET | `/api/models` | 模型目录扫描（缓存 10 秒），按角色分组；`root` 为主根，`roots` 是全部扫描根（主根 + 显式配置的只读 ComfyUI 目录），每个条目带 `root`、`isPrimary` 与 `engineResolvable`（后者为 `true` 才表示引擎真能打开：只有主根角色目录顶层的文件才算，扫描本身会递归）；DiT 条目另有 `engineLoadable`（是否存在能打开它的引擎版本；`null` = 头部读不出来）与 `ditLayout`（`pruned` / `unpruned` / `unsupported`，未剪枝需 tela 0.5.21+，版本门在校验里） |
 | POST | `/api/models/scan` | 强制刷新扫描 |
+| GET | `/api/models/prefs` | 模型选择器的用户偏好（目前只有收藏）：`{ favorites: string[] }`。收藏保存在 `config/model-prefs.json`，不进 `settings.json`，按绝对路径大小写不敏感去重 |
+| POST | `/api/models/favorite` | 添加 / 取消收藏 `{ path, favorite }`，返回 `{ favorites }`（完整列表）；`path` 为空、相对路径、超长或收藏超上限时返回 `400 MODEL_FAVORITE_PATH_INVALID`。重复调用幂等 |
 | GET | `/api/models/downloads` | 下载中心快照：清单、每个模型的状态、推荐包与当前进行中的 `active` |
 | POST | `/api/models/downloads` | 开始下载 `{ modelIds: string[] }` 或整包 `{ pack: "minimal" \| "standard" \| "nvfp4" }` |
 | POST | `/api/models/downloads/{id}/pause` | 暂停（保留 `.part` 以便续传） |

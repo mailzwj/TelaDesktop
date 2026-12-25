@@ -81,6 +81,7 @@ from .minimal import (
 )
 from .modelplan import missing_for_spec
 from .models import DIT_LAYOUT_UNPRUNED, ModelCatalog, engine_model_value
+from .modelprefs import ModelPrefs, ModelPrefsError
 from .mv import MvError, MvStore
 from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
@@ -439,6 +440,11 @@ class ModelMovePayload(BaseModel):
     role: str = ""
 
 
+class ModelFavoritePayload(BaseModel):
+    path: str = ""
+    favorite: bool = True
+
+
 class ServeStartPayload(BaseModel):
     checkpoint: str = ""
     preset: str = ""
@@ -530,6 +536,8 @@ def _status_for(code: str) -> int:
         # A submit that could not even write its command inputs is a broken
         # request (locked file / full disk), not a server-side fault.
         "JOB_SUBMIT_FAILED",
+        # A favourite path must be an absolute path the picker could have sent.
+        "MODEL_FAVORITE_PATH_INVALID",
         # An import that cannot be read/parsed is the user's file choice, not a
         # server fault: 400 with a message they can act on.
         "STORYBOARD_IMPORT_INVALID",
@@ -920,6 +928,7 @@ class AppContext:
             allow_lan_provider=settings.serve_allow_lan,
         )
         self.models = ModelCatalog(settings.model_roots)
+        self.model_prefs = ModelPrefs(paths.config_dir() / "model-prefs.json")
         self.drafts = DraftStore(paths.config_dir() / "specs")
         self.presets = PresetStore(paths.config_dir() / "presets")
         self.prompt_library = PromptLibrary(paths.config_dir() / "prompts")
@@ -1739,6 +1748,12 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.exception_handler(ModelFileError)
     async def model_file_error_handler(_request: Request, exc: ModelFileError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code)
+        )
+
+    @app.exception_handler(ModelPrefsError)
+    async def model_prefs_error_handler(_request: Request, exc: ModelPrefsError):
         return JSONResponse(
             _error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code)
         )
@@ -2648,6 +2663,17 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.get("/api/models")
     async def models_get() -> dict[str, Any]:
         return {"models": await run_in_threadpool(ctx.models.scan)}
+
+    @app.get("/api/models/prefs")
+    async def model_prefs_get() -> dict[str, Any]:
+        return {"favorites": await run_in_threadpool(ctx.model_prefs.favorites)}
+
+    @app.post("/api/models/favorite")
+    async def model_favorite_set(payload: ModelFavoritePayload) -> dict[str, Any]:
+        favorites = await run_in_threadpool(
+            ctx.model_prefs.set_favorite, payload.path, payload.favorite
+        )
+        return {"favorites": favorites}
 
     @app.post("/api/models/scan")
     async def models_scan() -> dict[str, Any]:

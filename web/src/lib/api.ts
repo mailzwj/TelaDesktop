@@ -35,6 +35,7 @@ import type {
   ModelDeleteResult,
   ModelImportResult,
   ModelMoveResult,
+  ModelPrefs,
   MvOptions,
   MvProject,
   MvProjectSummary,
@@ -381,6 +382,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   models: () => request<{ models: ModelCatalog }>("/api/models"),
+  modelPrefs: () => request<ModelPrefs>("/api/models/prefs"),
+  setModelFavorite: (payload: { path: string; favorite: boolean }) =>
+    request<ModelPrefs>("/api/models/favorite", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   modelsScan: () => request<{ models: ModelCatalog }>("/api/models/scan", { method: "POST" }),
   importModels: (payload: { role: string; paths: string[] }) =>
     request<{ import: ModelImportResult; models: ModelCatalog }>("/api/models/import", {

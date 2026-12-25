@@ -18,6 +18,7 @@ import {
 import { useMemo, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { compareVersion } from "../../lib/format";
+import { roleOptions, withCurrent } from "../../lib/modelOptions";
 import type { ModelEntry, Spec } from "../../lib/types";
 import {
   ASPECTS,
@@ -34,6 +35,8 @@ import {
 } from "../../lib/spec";
 import { useWorkbench } from "../../stores/workbench";
 import { toast } from "../../stores/toasts";
+import { ModelPickerButton } from "../models/ModelPickerButton";
+import { ModelPickerDialog } from "../models/ModelPickerDialog";
 import { PathPicker } from "../PathPicker";
 import { Badge, Button, IconButton, Input, Select, Switch, Tooltip } from "../ui";
 
@@ -170,10 +173,14 @@ export function ParamsPanel({
   // settings. "专家模式" stays collapsed — it is raw key=value overrides.
   const [showAccel, setShowAccel] = useState(true);
   const [showExpert, setShowExpert] = useState(false);
+  // One picker dialog serves every LoRA row (index) and the "add" action (null).
+  const [checkpointOpen, setCheckpointOpen] = useState(false);
+  const [loraPicker, setLoraPicker] = useState<{ index: number | null } | null>(null);
 
-  const diffusion = modelsQuery.data?.models.roles.diffusion ?? [];
-  const loras = modelsQuery.data?.models.roles.lora ?? [];
-  const vaes = modelsQuery.data?.models.roles.vae ?? [];
+  const catalog = modelsQuery.data?.models;
+  const diffusion = catalog?.roles.diffusion ?? [];
+  const loras = catalog?.roles.lora ?? [];
+  const vaes = catalog?.roles.vae ?? [];
 
   const frames = spec.output.frames;
   const framesValid = isFrameGridValid(frames);
@@ -350,60 +357,24 @@ export function ParamsPanel({
       draft.quant = next;
     });
 
-  // Each picker must only offer files from its own model directory. Mixing all
-  // roles into one list let a user select a LoRA as the checkpoint.
-  //
-  // The value has to be something the engine can resolve. The engine joins a
-  // relative value onto `<TELA_MODELS>/<role dir>/` with no recursion and no
-  // cross-root lookup, so only a file sitting directly in the primary root's
-  // role directory may keep its bare name. Everything else — nested, or from a
-  // borrowed root such as ComfyUI — is passed as an absolute path, which the
-  // engine does accept for --checkpoint / --lora / --image-vae.
-  //
-  // `relPath` includes the role directory (`diffusion_models/x.safetensors`),
-  // so compare against the path relative to that directory, not the raw value.
-  const toOptions = (entries: ModelEntry[], primaryRoot: string) =>
-    entries.map((entry) => {
-      const sameRoot = !primaryRoot || entry.root === primaryRoot;
-      const cut = entry.relPath.indexOf("/");
-      const inner = cut >= 0 ? entry.relPath.slice(cut + 1) : entry.name;
-      const bareName = sameRoot && inner === entry.name;
-      const value = bareName ? entry.name : entry.path;
-      const where = sameRoot ? "" : " · 外部目录";
-      // A checkpoint no release can load (wrong tensor layout, e.g. a partial
-      // ComfyUI export) still shows up in the scan. Say so in the label instead
-      // of letting the user discover it from a failed job. An unpruned file is
-      // loadable from tela 0.5.21 and says so, including when the active
-      // (rolled-back) engine is too old.
-      const layout = entry.role === "diffusion" ? entry.ditLayout : undefined;
-      const unpruned = layout === "unpruned";
-      const broken = entry.role === "diffusion" && entry.engineLoadable === false;
-      const warn = broken
-        ? " · 引擎无法加载"
-        : unpruned && !supportsUnpruned
-          ? " · 未剪枝（需 tela 0.5.21+）"
-          : unpruned
-            ? " · 未剪枝（加载时投影）"
-            : "";
-      const label = bareName
-        ? `${entry.name}${where}${warn}`
-        : `${inner}${where}${warn}`;
-      return { value, label, broken };
-    });
-
-  const primaryRoot = modelsQuery.data?.models.root ?? "";
+  // The engine resolves a bare name only from the primary root's top-level role
+  // directory; everything else is passed as an absolute path. That rule, and
+  // the old/missing-value handling, live in `lib/modelOptions.ts` so the
+  // workbench, storyboard and native selects cannot drift apart.
   const selectedDiffusion = diffusion.find(
     (item) => item.name === spec.model.checkpoint || item.path === spec.model.checkpoint,
   );
   const selectedUnpruned = selectedDiffusion?.ditLayout === "unpruned";
   const checkpointOptions = useMemo(
-    () => toOptions(diffusion, primaryRoot),
-    [diffusion, primaryRoot, supportsUnpruned],
+    () => roleOptions(catalog, "diffusion", { supportsUnpruned }),
+    [catalog, supportsUnpruned],
   );
-  const loraOptions = useMemo(() => toOptions(loras, primaryRoot), [loras, primaryRoot]);
-  const vaeOptions = useMemo(() => toOptions(vaes, primaryRoot), [vaes, primaryRoot]);
-  const latentModels = modelsQuery.data?.models.roles.latent_upscaler ?? [];
-  const latentOptions = useMemo(() => toOptions(latentModels, primaryRoot), [latentModels, primaryRoot]);
+  const loraOptions = useMemo(() => roleOptions(catalog, "lora"), [catalog]);
+  const vaeOptions = useMemo(() => roleOptions(catalog, "vae"), [catalog]);
+  const latentOptions = useMemo(
+    () => roleOptions(catalog, "latent_upscaler"),
+    [catalog],
+  );
   const setLatent = (key: keyof LatentUpscale, value: unknown) =>
     patch((draft) => {
       draft.latentUpscale = {
@@ -439,21 +410,9 @@ export function ParamsPanel({
   );
   const showRefmods = spec.mode !== "refmod" && spec.mode !== "quantize";
 
-  // Keep a selected value visible even when the scan no longer returns it
-  // (e.g. the file moved): otherwise the <select> silently shows the first item
-  // while the spec still holds the old value.
-  const withCurrent = (options: { value: string; label: string }[], current: string) => {
-    const value = (current || "").trim();
-    if (!value || options.some((item) => item.value === value)) return options;
-    // A draft may still hold the bare filename of a nested or external file.
-    // The engine cannot resolve that (which is why options now carry a full
-    // path), so keep the value — silently rewriting the draft would hide the
-    // change — but label it with the real entry and ask for a re-pick.
-    const stem = value.split(/[\\/]/).pop() ?? value;
-    const sameFile = options.find((item) => item.value.split(/[\\/]/).pop() === stem);
-    if (sameFile) return [{ value, label: `${sameFile.label}（旧值，请重选）` }, ...options];
-    return [{ value, label: `${value}（未在模型目录中）` }, ...options];
-  };
+  const loraDialogValue =
+    loraPicker?.index == null ? "" : (spec.model.loras[loraPicker.index]?.path ?? "");
+  const loraDialogTitle = loraPicker?.index == null ? "添加 LoRA" : "选择 LoRA";
 
   return (
     <div className="wb-stack">
@@ -469,27 +428,30 @@ export function ParamsPanel({
           </Tooltip>
         </header>
         <div className="wb-card-body">
-          <label className="field" data-field="model.checkpoint">
+          <div className="field" data-field="model.checkpoint">
             <span className="field-label">
               checkpoint
               {modelsQuery.data && !modelsQuery.data.models.exists && <Badge tone="warn">模型根不存在</Badge>}
             </span>
             <div className="row gap-1">
-              <Select
-                className="mono"
+              <ModelPickerButton
+                role="diffusion"
+                options={checkpointOptions}
                 value={spec.model.checkpoint}
-                onChange={(event) => chooseCheckpoint(event.target.value)}
-                aria-label="checkpoint"
-              >
-                <option value="">
-                  {checkpointOptions.length === 0 ? "（diffusion_models 里没有模型）" : "（未选择）"}
-                </option>
-                {withCurrent(checkpointOptions, spec.model.checkpoint).map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </Select>
+                onClick={() => setCheckpointOpen(true)}
+                placeholder={
+                  checkpointOptions.length === 0
+                    ? "（diffusion_models 里没有模型）"
+                    : "（未选择）"
+                }
+                disabled={
+                  !modelsQuery.isLoading &&
+                  checkpointOptions.length === 0 &&
+                  !spec.model.checkpoint.trim()
+                }
+                className="mono"
+                ariaLabel="checkpoint"
+              />
             </div>
             <span className="field-hint">
               {modelsQuery.data
@@ -504,7 +466,20 @@ export function ParamsPanel({
                 </Badge>
               )}
             </span>
-          </label>
+          </div>
+          <ModelPickerDialog
+            open={checkpointOpen}
+            onOpenChange={setCheckpointOpen}
+            role="diffusion"
+            title="选择 checkpoint"
+            options={checkpointOptions}
+            value={spec.model.checkpoint}
+            onPick={chooseCheckpoint}
+            supportsUnpruned={supportsUnpruned}
+            allowClear
+            loading={modelsQuery.isLoading}
+            error={modelsQuery.isError ? "模型扫描失败，可到设置里确认模型根。" : null}
+          />
 
           <div className="form-grid-2">
             <label className="field" data-field="model.preset">
@@ -539,15 +514,7 @@ export function ParamsPanel({
                 variant="ghost"
                 size="sm"
                 icon={<Plus size={13} />}
-                onClick={() =>
-                  patch((draft) => {
-                    // Seed the row with a real file when one is available: the
-                    // backend drops LoRA entries with an empty path, so pushing
-                    // `{ path: "" }` made the row vanish until a second click.
-                    const first = loraOptions[0]?.value ?? "";
-                    draft.model.loras.push({ path: first, strength: 1 });
-                  })
-                }
+                onClick={() => setLoraPicker({ index: null })}
                 disabled={loraOptions.length === 0}
               >
                 添加
@@ -563,26 +530,15 @@ export function ParamsPanel({
               <div className="lora-list">
                 {spec.model.loras.map((lora, index) => (
                   <div key={index} className="lora-row" data-field={`model.loras.${index}.path`}>
-                    <Select
-                      className="mono"
+                    <ModelPickerButton
+                      role="lora"
+                      options={loraOptions}
                       value={lora.path}
-                      onChange={(event) =>
-                        patch((draft) => {
-                          draft.model.loras[index].path = event.target.value;
-                        })
-                      }
-                      aria-label={`LoRA ${index + 1} 路径`}
-                    >
-                      <option value="">（未选择）</option>
-                      <option value="none">none（不挂载）</option>
-                      {withCurrent(loraOptions, lora.path)
-                        .filter((item) => item.value !== "none")
-                        .map((item) => (
-                          <option key={item.value} value={item.value}>
-                            {item.label}
-                          </option>
-                        ))}
-                    </Select>
+                      onClick={() => setLoraPicker({ index })}
+                      placeholder="选择 LoRA"
+                      className="mono"
+                      ariaLabel={`LoRA ${index + 1} 路径`}
+                    />
                     <Input
                       className="input-sm"
                       type="number"
@@ -628,6 +584,31 @@ export function ParamsPanel({
               <Input value={spec.model.dwdAdapter} onChange={(event) => setModel("dwdAdapter", event.target.value)} placeholder="pi-H3 DWD 适配器（可空）" spellCheck={false} />
             </label>
           </div>
+          <ModelPickerDialog
+            open={loraPicker !== null}
+            onOpenChange={(next) => {
+              if (!next) setLoraPicker(null);
+            }}
+            role="lora"
+            title={loraDialogTitle}
+            options={loraOptions}
+            value={loraDialogValue}
+            onPick={(picked) => {
+              if (!loraPicker || !picked) return;
+              const index = loraPicker.index;
+              patch((draft) => {
+                if (index === null) {
+                  draft.model.loras.push({ path: picked, strength: 1 });
+                } else {
+                  const row = draft.model.loras[index];
+                  if (row) row.path = picked;
+                }
+              });
+            }}
+            supportsUnpruned={supportsUnpruned}
+            loading={modelsQuery.isLoading}
+            error={modelsQuery.isError ? "模型扫描失败，可到设置里确认模型根。" : null}
+          />
         </div>
       </section>
 

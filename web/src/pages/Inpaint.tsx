@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import { LibraryPickerDialog } from "../components/library/LibraryPickerDialog";
 import { PathPicker } from "../components/PathPicker";
-import { diffusionOptions, roleOptions } from "../components/storyboard/ModelCard";
+import { diffusionOptions, roleOptions } from "../lib/modelOptions";
 import { AssetSlots } from "../components/workbench/AssetSlots";
 import { CommandPreviewPanel } from "../components/workbench/CommandPreview";
 import {

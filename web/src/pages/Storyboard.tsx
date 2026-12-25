@@ -28,7 +28,8 @@ import {
 } from "../components/ui";
 import { IssueList } from "../components/workbench/IssueList";
 import { AssetSlots } from "../components/workbench/AssetSlots";
-import { ModelCard, diffusionOptions } from "../components/storyboard/ModelCard";
+import { diffusionOptions } from "../lib/modelOptions";
+import { ModelCard } from "../components/storyboard/ModelCard";
 import { AudioCard } from "../components/storyboard/AudioCard";
 import { RenderCard } from "../components/storyboard/RenderCard";
 import { MAX_SHOTS, ShotList } from "../components/storyboard/ShotList";

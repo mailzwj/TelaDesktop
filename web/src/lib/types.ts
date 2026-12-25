@@ -1174,6 +1174,11 @@ export interface ModelCatalog {
   totalBytes: number;
 }
 
+/** User-persisted model picker state (currently only favourites). */
+export interface ModelPrefs {
+  favorites: string[];
+}
+
 export interface ModelImportResult {
   role: string;
   dir: string;

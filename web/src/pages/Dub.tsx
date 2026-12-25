@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Film, Mic, Play, Plus, Sparkles, Trash2, TriangleAlert, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../lib/api";
-import { diffusionOptions, roleOptions } from "../components/storyboard/ModelCard";
+import { diffusionOptions, roleOptions } from "../lib/modelOptions";
 import { PathPicker } from "../components/PathPicker";
 import { DubPromptDialog } from "../components/prompt/DubPromptDialog";
 import {
