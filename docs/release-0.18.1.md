@@ -31,12 +31,14 @@
   删除成功后刷新列表并退出批量模式，部分失败时保留失败项可重试。
 - **作品库导出修复**：音频等没有内置预览的类型，原「下载」链接在 WebView2 中不触发文件下载；
   现改为「导出」，使用系统保存对话框，由后端 `POST /api/library/{id}/export` 复制索引文件。
+- **作品库音频播放**：「导出」旁新增「播放」，在详情内展开原生音频播放器（点击「收起」停止）；
+  解码失败时提示改用系统播放器并保留导出入口。
 
 ## 验证
 
 - 后端 `pytest`：**1479 passed**（`tests/test_modelprefs.py`、批量删除与作品库导出测试）。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build` 通过（1804 modules；`index-CaTAIReY.js` 974,626 B / `index-C4v5iFm1.css` 133,820 B）。
+- `pnpm build` 通过（1804 modules；`index-skwuDaiv.js` 975,368 B / `index-BUSDx26Q.css` 133,979 B）。
 - `build.ps1 -Version 0.18.1` 完整流水线通过：前端、PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 - **尚未执行**：真实 GUI 点击走查（搜索 / 分类 / 收藏 / 重启保留 / 故事板取值）；本次只做了自动化与构建验证。
@@ -45,7 +47,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.18.1.exe` | 23,125,761 B | `482898D3C3071C17259DB5159C9C7A12756586522E941EAC10FB3D73471754D4` |
+| `dist\TelaDesktop-Setup-0.18.1.exe` | 23,131,076 B | `435FC7CD8F40AC9B49C6BBCD7BD9247ED6BB9B2BE6E3B4F91CF62D67BD1E43AF` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（SHA256 相同）。
 安装包未内置 tela 引擎与任何模型。

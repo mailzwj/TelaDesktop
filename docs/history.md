@@ -38,13 +38,16 @@
 > 在 WebView2 下无响应，改为系统保存对话框 + `POST /api/library/{id}/export` 由后端复制文件；
 > 音频任务的保存端点复用同一复制逻辑。
 >
+> 作品库音频播放（`cf0c9c9`）：音频预览在「导出」旁新增「播放」，展开原生音频播放器并可「收起」；
+> 解码失败提示改用系统播放器，导出入口保留；切换作品时重置播放状态。
+>
 > 验证：`pytest` **1479 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1804 modules，
-> `index-CaTAIReY.js` 974,626 B / `index-C4v5iFm1.css` 133,820 B）；
+> `index-skwuDaiv.js` 975,368 B / `index-BUSDx26Q.css` 133,979 B）；
 > `build.ps1 -Version 0.18.1` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；
 > 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 >
-> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,125,761 B，SHA256
-> `482898D3C3071C17259DB5159C9C7A12756586522E941EAC10FB3D73471754D4`），
+> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,131,076 B，SHA256
+> `435FC7CD8F40AC9B49C6BBCD7BD9247ED6BB9B2BE6E3B4F91CF62D67BD1E43AF`），
 > 同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（同 SHA256）；
 > 未内置引擎；详见 `docs/release-0.18.1.md`。
 
