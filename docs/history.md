@@ -16,6 +16,26 @@
 
 ---
 
+## 0.18.1 checkpoint / LoRA 分类与搜索选择器（2026-12-25）
+
+> 需求：配置 ComfyUI 模型后 checkpoint / LoRA 下拉选项过多。按
+> `docs/superpowers/specs/2026-12-25-model-picker-design.md` 实施：
+> 工作台与故事板的 checkpoint / LoRA 原生 `<select>` 换成共享弹窗（左侧收藏 / 全部 / 文件夹 /
+> 自动标签，右侧搜索、来源筛选、排序、可用性开关）；模型取值规则收敛到 `web/src/lib/modelOptions.ts`，
+> 写入 Spec 的值、校验、命令生成不变；新增 `app/modelprefs.py` 与
+> `GET /api/models/prefs`、`POST /api/models/favorite`，收藏存 `config/model-prefs.json`。
+> 不可加载的 checkpoint 默认隐藏并提供开关；LoRA 保持单选；`none` 旧值仍可显示。
+>
+> 验证：`pytest` **1467 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1803 modules，
+> `index-BNlvpGPG.js` 968,039 B / `index-Cp517qj4.css` 131,863 B）；
+> `build.ps1 -Version 0.18.1` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；
+> 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
+>
+> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,122,555 B，SHA256
+> `513E9565A87824A6F7C646DA5D99FC04665FF0671EFA937CAE86205880D01AEB`），
+> 同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（同 SHA256）；
+> 未内置引擎；详见 `docs/release-0.18.1.md`。
+
 ## 0.18.0 Turing（`sm_75`）支持与自编译引擎引导（2026-12-24）
 
 > 合入 PR #18（`feat/hardware: 支持 Turing sm_75`），并按其审查意见修复：
