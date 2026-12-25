@@ -16,7 +16,7 @@
 
 ---
 
-## 0.18.1 checkpoint / LoRA 分类与搜索选择器（2026-12-25）
+## 0.18.1 模型选择器、批量删除与故事板修复（2026-12-25）
 
 > 需求：配置 ComfyUI 模型后 checkpoint / LoRA 下拉选项过多。按
 > `docs/superpowers/specs/2026-12-25-model-picker-design.md` 实施：
@@ -28,13 +28,19 @@
 > 并含故事板全局素材行修复：侧栏 480px 下「仅提示词」+ 尺寸修饰 + 4 个操作按钮超出卡片导致
 > 「删除」被裁切；改为两行网格，可选控件下移（`dfbaff3`）。
 >
-> 验证：`pytest` **1467 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1803 modules，
-> `index-DppIEqSY.js` 968,039 B / `index-CBXf6qqx.css` 132,277 B）；
+> 任务队列 / 作品库批量删除（`5dac551`）：头部进入选择模式，操作条提供已选数量、全选、
+> 删除选中、退出批量；只选当前已加载结果，筛选变化清空选择。队列仅已结束任务可选，
+> 只删记录与日志；作品库批量只移除索引、磁盘文件保留。新增 `POST /api/jobs/batch-delete`、
+> `POST /api/library/batch-delete` 与 `LIBRARY_BATCH_INVALID`；删除成功后刷新列表并退出批量模式，
+> 部分失败时保留失败项可重试。
+>
+> 验证：`pytest` **1476 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1804 modules，
+> `index-6TW8-NvX.js` 974,069 B / `index-C4v5iFm1.css` 133,820 B）；
 > `build.ps1 -Version 0.18.1` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；
 > 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 >
-> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,123,716 B，SHA256
-> `A8FD05DB27833EEC92251D7A6DE38212D5A6892DF5AA74B2CF20F420832D0F43`），
+> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,127,594 B，SHA256
+> `EDE16FE69D502ABD81DE910AB19B5A658E54AE5EF0EB506B02B33815B99AA0B2`），
 > 同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（同 SHA256）；
 > 未内置引擎；详见 `docs/release-0.18.1.md`。
 

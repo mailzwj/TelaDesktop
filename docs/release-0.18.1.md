@@ -1,4 +1,4 @@
-# Tela Desktop 0.18.1 — checkpoint / LoRA 分类与搜索选择器
+# Tela Desktop 0.18.1 — 模型选择器、批量删除与故事板修复
 
 **发布日期**：2026-12-25
 
@@ -25,12 +25,16 @@
 - **键盘**：搜索框自动聚焦；↑↓、Home / End、Enter 选中、Esc 关闭。
 - **故事板全局素材行修复**：侧栏 480px 下，「仅提示词」+ 尺寸修饰 + 4 个操作按钮原先会超出卡片，
   最右侧「删除」被裁切；现改为两行网格（操作按钮固定在第一行，可选控件下移），删除按钮不再越界。
+- **任务队列 / 作品库批量删除**：头部进入选择模式，操作条提供已选数量、全选 / 取消全选、
+  删除选中与退出批量；只选当前已加载结果，筛选变化清空选择。队列仅已结束任务可选
+  （运行中 / 排队中禁用），只删记录与日志；作品库「批量移除」只移除索引、磁盘文件保留。
+  删除成功后刷新列表并退出批量模式，部分失败时保留失败项可重试。
 
 ## 验证
 
-- 后端 `pytest`：**1467 passed**（新增 `tests/test_modelprefs.py`）。
+- 后端 `pytest`：**1476 passed**（`tests/test_modelprefs.py` 与批量删除测试）。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build` 通过（1803 modules；`index-DppIEqSY.js` 968,039 B / `index-CBXf6qqx.css` 132,277 B）。
+- `pnpm build` 通过（1804 modules；`index-6TW8-NvX.js` 974,069 B / `index-C4v5iFm1.css` 133,820 B）。
 - `build.ps1 -Version 0.18.1` 完整流水线通过：前端、PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 - **尚未执行**：真实 GUI 点击走查（搜索 / 分类 / 收藏 / 重启保留 / 故事板取值）；本次只做了自动化与构建验证。
@@ -39,7 +43,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.18.1.exe` | 23,123,716 B | `A8FD05DB27833EEC92251D7A6DE38212D5A6892DF5AA74B2CF20F420832D0F43` |
+| `dist\TelaDesktop-Setup-0.18.1.exe` | 23,127,594 B | `EDE16FE69D502ABD81DE910AB19B5A658E54AE5EF0EB506B02B33815B99AA0B2` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（SHA256 相同）。
 安装包未内置 tela 引擎与任何模型。
