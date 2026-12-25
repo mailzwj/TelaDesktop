@@ -6939,6 +6939,19 @@ html[data-reduce-motion="true"] *::after {
   color: var(--text-dim);
 }
 
+.media-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.media-preview-audio {
+  width: min(320px, 100%);
+  max-width: 100%;
+}
+
 .library-detail-name {
   font-size: 14px;
   margin: 0;

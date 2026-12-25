@@ -11,8 +11,12 @@ import { Badge, Button } from "../ui";
 export function MediaPreview({ item, compact = false }: { item: LibraryItem; compact?: boolean }) {
   const [broken, setBroken] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [playFailed, setPlayFailed] = useState(false);
   const isVideo = item.kind === "video";
   const isImage = item.kind === "image";
+  const isAudio =
+    item.kind === "audio" || /\.(wav|mp3|flac|m4a|aac|ogg|opus)$/i.test(item.name);
 
   // WebView2 does not fire <a download> reliably. Use the native save dialog
   // and let the backend copy the indexed file, like the audio-job export.
@@ -94,16 +98,56 @@ export function MediaPreview({ item, compact = false }: { item: LibraryItem; com
   return (
     <div className="media-preview is-missing">
       <Badge tone="neutral">{item.kind || "文件"}</Badge>
-      <span className="muted small">该类型没有内置预览</span>
-      <Button
-        variant="ghost"
-        size="sm"
-        icon={<Download size={13} />}
-        loading={exporting}
-        onClick={() => void exportItem()}
-      >
-        导出
-      </Button>
+      <span className="muted small">
+        {isAudio
+          ? "点击「播放」在应用内试听，或导出文件"
+          : "该类型没有内置预览"}
+      </span>
+      <div className="media-preview-actions">
+        {isAudio && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Play size={13} />}
+            onClick={() => {
+              setPlayFailed(false);
+              setPlaying((current) => !current);
+            }}
+          >
+            {playing ? "收起" : "播放"}
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Download size={13} />}
+          loading={exporting}
+          onClick={() => void exportItem()}
+        >
+          导出
+        </Button>
+      </div>
+      {isAudio && playing && !playFailed && (
+        <audio
+          className="media-preview-audio"
+          controls
+          autoPlay
+          controlsList="nodownload"
+          preload="metadata"
+          src={api.fileStreamUrl(item.path)}
+          onError={() => {
+            setPlaying(false);
+            setPlayFailed(true);
+          }}
+        >
+          无法在应用内播放，请用系统播放器打开。
+        </audio>
+      )}
+      {isAudio && playFailed && (
+        <span className="muted small">
+          无法在应用内播放，请用系统播放器打开；仍可导出。
+        </span>
+      )}
     </div>
   );
 }

@@ -468,7 +468,7 @@ export function LibraryPage({
           ) : (
             <Card>
               <div className="library-detail-media">
-                <MediaPreview item={detail} />
+                <MediaPreview key={detail.id} item={detail} />
               </div>
               <CardBody>
                 <div className="row gap-2 wrap">
