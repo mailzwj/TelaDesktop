@@ -1127,6 +1127,7 @@ Windows 设备名或以点结尾。
 | PATCH | `/api/library/{id}` | 更新 `{ favorite, tags }` |
 | DELETE | `/api/library/{id}?delete_file=` | 移除索引；`delete_file=1` 连磁盘文件一起删 |
 | POST | `/api/library/batch-delete` | 批量移除索引 `{ ids: string[] }`（≤ 500，去重）；固定保留磁盘文件与 sidecar。返回 `{ deleted, deletedCount, failed }`，失败项带 `{ id, code, message }` |
+| POST | `/api/library/{id}/export` | 把一个已索引产物复制到原生保存框选定的路径 `{ path }`；目标没有后缀时自动补源文件后缀。返回 `{ ok, path, sizeBytes }`；源文件缺失 404，作品不存在 `LIBRARY_NOT_FOUND`。WebView2 不触发 `<a download>`，界面导出走这个端点 |
 | POST | `/api/library/scan` | 重新扫描输出目录，返回统计 |
 | GET | `/api/library/{id}/spec` | 取该作品的归一化 Spec（一键复现） |
 | GET | `/api/library/{id}/renderspec` | 读取成品内嵌的 RenderSpec，返回 `{ spec, source, issues }` |

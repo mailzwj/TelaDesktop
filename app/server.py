@@ -425,6 +425,10 @@ class LibraryPatch(BaseModel):
     tags: list[str] | None = None
 
 
+class LibraryExportPayload(BaseModel):
+    path: str = ""
+
+
 class DownloadStartPayload(BaseModel):
     modelIds: list[str] = Field(default_factory=list)
     pack: str | None = None
@@ -2301,22 +2305,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         source = Path(str(job.get("outputPath") or "")).parent / name
         if not source.is_file():
             raise HTTPException(status_code=404, detail="文件尚未生成")
-        raw_path = str(payload.path or "").strip()
-        if not raw_path:
-            raise HTTPException(status_code=400, detail="缺少保存路径")
-        target = Path(os.path.expandvars(os.path.expanduser(raw_path)))
-        if target.is_dir():
-            raise HTTPException(status_code=400, detail="保存路径必须是一个文件")
-        if not target.suffix:
-            target = target.with_suffix(source.suffix)
-        if not target.parent.is_dir():
-            raise HTTPException(status_code=400, detail=f"目标目录不存在：{target.parent}")
-        try:
-            if target.resolve() != source.resolve():
-                shutil.copy2(source, target)
-        except OSError as exc:
-            raise HTTPException(status_code=500, detail=f"无法保存文件：{exc}") from exc
-        return {"ok": True, "path": str(target), "sizeBytes": target.stat().st_size}
+        return await run_in_threadpool(_copy_to_chosen_path, source, payload.path)
 
     # ------------------------------------------------------------------
     # prompt assistant
@@ -3879,6 +3868,23 @@ def create_app(ctx: AppContext) -> FastAPI:
             raise JobError(str(exc), "LIBRARY_DELETE_FAILED") from exc
         return result
 
+    @app.post("/api/library/{item_id}/export")
+    async def library_export(item_id: str, payload: LibraryExportPayload) -> dict[str, Any]:
+        """Copy one indexed artifact to a user-chosen path.
+
+        The browser download attribute does not fire inside WebView2; the UI
+        opens the native save dialog and asks the backend to write the copy,
+        matching the audio-job and storyboard export paths.
+        """
+        try:
+            item = await run_in_threadpool(ctx.library.get, item_id)
+        except KeyError as exc:
+            raise JobError("作品不存在或已被删除", "LIBRARY_NOT_FOUND") from exc
+        source = Path(str(item.get("path") or ""))
+        if not source.is_file():
+            raise HTTPException(status_code=404, detail="产物文件不存在")
+        return await run_in_threadpool(_copy_to_chosen_path, source, payload.path)
+
     @app.get("/api/library/{item_id}/spec")
     async def library_spec(item_id: str) -> dict[str, Any]:
         jobs = await run_in_threadpool(lambda: _recent_jobs(ctx))
@@ -4277,6 +4283,26 @@ def _ffprobe_for_ctx(ctx: AppContext) -> str | None:
         if sibling.is_file():
             return str(sibling)
     return shutil.which("ffprobe")
+
+
+def _copy_to_chosen_path(source: Path, raw_path: str) -> dict[str, Any]:
+    """Copy a product to a native-dialog destination, appending its suffix."""
+    text = str(raw_path or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="缺少保存路径")
+    target = Path(os.path.expandvars(os.path.expanduser(text)))
+    if target.is_dir():
+        raise HTTPException(status_code=400, detail="保存路径必须是一个文件")
+    if not target.suffix:
+        target = target.with_suffix(source.suffix)
+    if not target.parent.is_dir():
+        raise HTTPException(status_code=400, detail=f"目标目录不存在：{target.parent}")
+    try:
+        if target.resolve() != source.resolve():
+            shutil.copy2(source, target)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"无法保存文件：{exc}") from exc
+    return {"ok": True, "path": str(target), "sizeBytes": target.stat().st_size}
 
 
 def _require_library_path(ctx: AppContext, raw: str) -> None:

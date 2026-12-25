@@ -514,6 +514,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ids }),
     }),
+  libraryExport: (id: string, path: string) =>
+    request<{ ok: boolean; path: string; sizeBytes: number }>(
+      `/api/library/${encodeURIComponent(id)}/export`,
+      { method: "POST", body: JSON.stringify({ path }) },
+    ),
   librarySpec: (id: string) =>
     request<{ spec: Spec }>(`/api/library/${encodeURIComponent(id)}/spec`),
   libraryRenderspec: (id: string) =>

@@ -1,15 +1,44 @@
 import clsx from "clsx";
 import { Download, Play, ImageOff } from "lucide-react";
 import { useState } from "react";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
+import { bytes } from "../../lib/format";
 import type { LibraryItem } from "../../lib/types";
-import { Badge } from "../ui";
+import { toast } from "../../stores/toasts";
+import { Badge, Button } from "../ui";
 
 /** Image or video preview that degrades to a hint when the codec is missing. */
 export function MediaPreview({ item, compact = false }: { item: LibraryItem; compact?: boolean }) {
   const [broken, setBroken] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const isVideo = item.kind === "video";
   const isImage = item.kind === "image";
+
+  // WebView2 does not fire <a download> reliably. Use the native save dialog
+  // and let the backend copy the indexed file, like the audio-job export.
+  const exportItem = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const ext = (item.name.match(/\.[^.]+$/) || [""])[0];
+      const picked = await api.pick({
+        kind: "save",
+        title: `导出 ${item.name}`,
+        defaultName: item.name,
+        filters: ext
+          ? [{ label: `${ext.slice(1).toUpperCase()} 文件`, pattern: `*${ext}` }]
+          : undefined,
+      });
+      const path = picked.paths[0] ?? "";
+      if (!path) return;
+      const result = await api.libraryExport(item.id, path);
+      toast.success("已导出", `${result.path} · ${bytes(result.sizeBytes)}`);
+    } catch (error) {
+      toast.error("导出失败", error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   if (!item.exists) {
     return (
@@ -66,9 +95,15 @@ export function MediaPreview({ item, compact = false }: { item: LibraryItem; com
     <div className="media-preview is-missing">
       <Badge tone="neutral">{item.kind || "文件"}</Badge>
       <span className="muted small">该类型没有内置预览</span>
-      <a className="btn btn-ghost btn-sm" href={api.fileStreamUrl(item.path)} download>
-        <Download size={13} /> 下载
-      </a>
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={<Download size={13} />}
+        loading={exporting}
+        onClick={() => void exportItem()}
+      >
+        导出
+      </Button>
     </div>
   );
 }

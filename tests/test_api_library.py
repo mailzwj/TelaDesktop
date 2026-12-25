@@ -220,6 +220,52 @@ def test_batch_delete_library_rejects_empty_or_oversized_payload(env, ids) -> No
     assert response.json()["error"]["code"] == "LIBRARY_BATCH_INVALID"
 
 
+def test_library_export_copies_to_chosen_path(env) -> None:
+    client, ctx, out = env
+    image = make_png(out / "shot.png")
+    _seed_artifact(ctx, image)
+    key = _scan_keys(client)[0]
+    chosen = out.parent / "exports" / "take"
+    chosen.parent.mkdir()
+
+    response = client.post(
+        f"/api/library/{key}/export",
+        json={"path": str(chosen)},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["path"] == str(chosen.with_suffix(".png"))
+    assert body["sizeBytes"] == image.stat().st_size
+    assert chosen.with_suffix(".png").read_bytes() == image.read_bytes()
+
+
+def test_library_export_rejects_missing_item(env) -> None:
+    client, _ctx, _out = env
+    response = client.post(
+        "/api/library/ffffffffffffffff/export",
+        json={"path": "take.png"},
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "LIBRARY_NOT_FOUND"
+
+
+def test_library_export_rejects_missing_file(env) -> None:
+    client, ctx, out = env
+    image = make_png(out / "shot.png")
+    _seed_artifact(ctx, image)
+    key = _scan_keys(client)[0]
+    image.unlink()
+
+    response = client.post(
+        f"/api/library/{key}/export",
+        json={"path": str(out / "take.png")},
+    )
+
+    assert response.status_code == 404
+
+
 def test_library_spec_for_reproduce(env) -> None:
     client, ctx, out = env
     image = make_png(out / "shot.png")
