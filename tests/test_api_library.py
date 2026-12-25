@@ -139,6 +139,87 @@ def test_library_delete_keeps_file(env) -> None:
     assert image.is_file()
 
 
+def _scan_keys(client) -> list[str]:
+    body = client.get("/api/library", params={"refresh": True}).json()
+    return [item["id"] for item in body["items"]]
+
+
+def test_batch_delete_library_items_keeps_files(env) -> None:
+    client, ctx, out = env
+    first = make_png(out / "first.png")
+    second = make_png(out / "second.png")
+    _seed_artifact(ctx, first)
+    _seed_artifact(ctx, second)
+    keys = _scan_keys(client)
+    assert len(keys) == 2
+
+    response = client.post(
+        "/api/library/batch-delete",
+        json={"ids": [keys[0], keys[1], keys[0]]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] == keys
+    assert body["deletedCount"] == 2
+    assert body["failed"] == []
+    assert first.is_file()
+    assert second.is_file()
+    assert client.get("/api/library").json()["total"] == 0
+
+
+def test_batch_delete_library_never_deletes_files(env) -> None:
+    client, ctx, out = env
+    image = make_png(out / "shot.png")
+    _seed_artifact(ctx, image)
+    key = _scan_keys(client)[0]
+
+    response = client.post(
+        "/api/library/batch-delete?delete_file=1",
+        json={"ids": [key]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["deletedCount"] == 1
+    assert image.is_file()
+
+
+def test_batch_delete_library_reports_missing_and_keeps_valid_deletion(env) -> None:
+    client, ctx, out = env
+    image = make_png(out / "shot.png")
+    _seed_artifact(ctx, image)
+    key = _scan_keys(client)[0]
+    missing = "ffffffffffffffff"
+
+    response = client.post(
+        "/api/library/batch-delete",
+        json={"ids": [key, missing]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] == [key]
+    assert body["deletedCount"] == 1
+    assert [(item["id"], item["code"]) for item in body["failed"]] == [
+        (missing, "LIBRARY_NOT_FOUND"),
+    ]
+    assert image.is_file()
+    assert client.get("/api/library").json()["total"] == 0
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [[], [f"item-{index}" for index in range(501)]],
+)
+def test_batch_delete_library_rejects_empty_or_oversized_payload(env, ids) -> None:
+    client, _ctx, _out = env
+
+    response = client.post("/api/library/batch-delete", json={"ids": ids})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "LIBRARY_BATCH_INVALID"
+
+
 def test_library_spec_for_reproduce(env) -> None:
     client, ctx, out = env
     image = make_png(out / "shot.png")

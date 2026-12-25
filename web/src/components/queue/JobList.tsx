@@ -10,6 +10,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Job, JobStatus } from "../../lib/types";
 import { Badge, Button, EmptyState, Progress } from "../ui";
 import { dateTime } from "../../lib/format";
@@ -51,6 +52,11 @@ export function statusIcon(status: JobStatus) {
   return <Clock size={13} />;
 }
 
+/** Running / queued jobs must be cancelled before their records can be deleted. */
+export function isDeletableJob(job: Job): boolean {
+  return job.status !== "queued" && job.status !== "running";
+}
+
 export function formatDuration(seconds?: number | null): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return "—";
   const total = Math.max(0, Math.round(seconds));
@@ -80,6 +86,10 @@ export function JobList({
   onSelect,
   onFilter,
   loading,
+  toolbar,
+  batchMode = false,
+  pickedIds,
+  onTogglePick,
 }: {
   jobs: Job[];
   selectedId: string | null;
@@ -87,6 +97,11 @@ export function JobList({
   onSelect: (id: string) => void;
   onFilter: (status: string) => void;
   loading: boolean;
+  /** Optional batch-selection toolbar rendered under the filter chips. */
+  toolbar?: ReactNode;
+  batchMode?: boolean;
+  pickedIds?: Set<string>;
+  onTogglePick?: (job: Job) => void;
 }) {
   return (
     <div className="job-list-panel">
@@ -104,6 +119,8 @@ export function JobList({
         ))}
       </div>
 
+      {toolbar}
+
       {jobs.length === 0 ? (
         <EmptyState
           compact
@@ -116,13 +133,51 @@ export function JobList({
           {jobs.map((job) => {
             const progress = job.progress;
             const active = job.id === selectedId;
+            const selectable = isDeletableJob(job);
+            const picked = batchMode && Boolean(pickedIds?.has(job.id));
+            const label = job.title || job.mode;
             return (
-              <li key={job.id}>
+              <li
+                key={job.id}
+                className={clsx("job-entry", batchMode && "is-batch")}
+                title={
+                  batchMode && !selectable
+                    ? "运行中 / 排队中的任务需先取消才能删除"
+                    : undefined
+                }
+              >
+                {batchMode && (
+                  <label className="job-pick">
+                    <input
+                      type="checkbox"
+                      checked={picked}
+                      disabled={!selectable}
+                      onChange={() => onTogglePick?.(job)}
+                      aria-label={
+                        selectable
+                          ? `选择 ${label}`
+                          : `${label} 不可选：运行中或排队中的任务需先取消`
+                      }
+                    />
+                  </label>
+                )}
                 <button
                   type="button"
-                  className={clsx("job-item", active && "is-active")}
-                  onClick={() => onSelect(job.id)}
-                  aria-current={active ? "true" : undefined}
+                  className={clsx(
+                    "job-item",
+                    !batchMode && active && "is-active",
+                    batchMode && picked && "is-picked",
+                  )}
+                  onClick={() => {
+                    if (batchMode) {
+                      if (selectable) onTogglePick?.(job);
+                    } else {
+                      onSelect(job.id);
+                    }
+                  }}
+                  disabled={batchMode && !selectable}
+                  aria-current={!batchMode && active ? "true" : undefined}
+                  aria-pressed={batchMode ? picked : undefined}
                 >
                   <span className={clsx("job-item-status", `is-${job.status}`)}>{statusIcon(job.status)}</span>
                   <span className="job-item-main">

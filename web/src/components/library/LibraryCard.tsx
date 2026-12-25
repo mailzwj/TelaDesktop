@@ -1,3 +1,4 @@
+import clsx from "clsx";
 import { Download, Play, ImageOff } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../lib/api";
@@ -77,10 +78,17 @@ export function LibraryCard({
   item,
   active,
   onSelect,
+  selectable = false,
+  selected = false,
+  onToggle,
 }: {
   item: LibraryItem;
   active: boolean;
   onSelect: () => void;
+  /** Batch mode: the card toggles selection instead of opening the detail. */
+  selectable?: boolean;
+  selected?: boolean;
+  onToggle?: () => void;
 }) {
   const meta = [
     item.width && item.height ? `${item.width}×${item.height}` : "",
@@ -95,12 +103,15 @@ export function LibraryCard({
   const wantsThumb = item.kind === "image" || isVideo;
   const [thumbFailed, setThumbFailed] = useState(false);
 
-  return (
+  const card = (
     <button
       type="button"
-      className={active ? "library-card is-active" : "library-card"}
-      onClick={onSelect}
-      aria-pressed={active}
+      className={clsx(
+        "library-card",
+        selectable ? selected && "is-picked" : active && "is-active",
+      )}
+      onClick={selectable ? () => onToggle?.() : onSelect}
+      aria-pressed={selectable ? selected : active}
     >
       <span className="library-card-media">
         {wantsThumb && !thumbFailed ? (
@@ -130,5 +141,21 @@ export function LibraryCard({
         {item.prompt && <span className="library-card-prompt">{item.prompt}</span>}
       </span>
     </button>
+  );
+
+  if (!selectable) return card;
+
+  return (
+    <div className={clsx("library-card-wrap", selected && "is-picked")}>
+      {card}
+      <label className="library-card-pick" title={`选择 ${item.name}`}>
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggle?.()}
+          aria-label={`选择 ${item.name}`}
+        />
+      </label>
+    </div>
   );
 }

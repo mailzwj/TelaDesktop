@@ -206,7 +206,8 @@ Clash 之类 TUN 代理的 fake-ip 默认池）与 `169.254.0.0/16`（DHCP 失�
 | code | 状态 | 含义 |
 | --- | --- | --- |
 | `JOB_BATCH_TOO_LARGE` | 400 | 矩阵展开后的组合数超过 50（消息里会给出当前组合数） |
-| `JOB_BATCH_INVALID` | 400 | 某一轴的取值无法解析（`steps` 不是整数、`cfgs` 不是数字、seed 无法解析等） |
+| `JOB_BATCH_INVALID` | 400 | 批量入队某一轴的取值无法解析（`steps` 不是整数、`cfgs` 不是数字、seed 无法解析等）；或批量删除的 `ids` 为空 / 超过 500 |
+| `LIBRARY_BATCH_INVALID` | 400 | 作品库批量删除的 `ids` 为空 / 超过 500 |
 | `JOB_POLICY_INVALID` | 400 | `failurePolicy` 不是 `continue` / `stop` |
 | `QUEUE_EMPTY` | 404 | 没有可导出的任务（空队列，或没有任何任务带 spec） |
 | `QUEUE_IMPORT_INVALID` | 400 | 导入文件格式不对：不是 `schema: 1` 的对象、`jobs` 不是非空数组、超过 50 条、某一条不是对象或缺 `spec` |
@@ -1041,8 +1042,17 @@ Windows 设备名或以点结尾。
 | POST | `/api/jobs/{id}/retry` | 复制为新任务重跑，不覆盖原记录 |
 | POST | `/api/jobs/{id}/reveal` | 在资源管理器中定位第一个产物 |
 | DELETE | `/api/jobs/{id}` | 删除已结束任务的记录；产物文件不动，进行中返回 `JOB_ACTIVE` |
+| POST | `/api/jobs/batch-delete` | 批量删除 `{ ids: string[] }`（≤ 500，去重）；返回 `{ deleted, deletedCount, failed }`，`failed` 每项带 `{ id, code, message }`。活动任务进 `failed`（`JOB_ACTIVE`），不存在进 `JOB_NOT_FOUND`；成功项发布 `job.deleted` |
 | GET | `/api/queue/export?includeFinished=&limit=` | 导出队列：`{ queue: { schema: 1, jobs: [{ title, mode, spec }] }, count }`；丢掉 id / argv / artifacts / progress。空队列返回 `404 QUEUE_EMPTY` |
 | POST | `/api/queue/import` | 导入队列 `{ queue: {schema: 1, jobs:[…]}, failurePolicy }`，上限 50；返回 `{ jobs, count, skipped }`，`skipped` 每条带 `{ index, title, code, message }`。格式错返回 `400 QUEUE_IMPORT_INVALID` |
+
+批量删除语义：
+
+- `POST /api/jobs/batch-delete` 逐条删除已结束任务的记录与日志，**不删产物文件**；
+  活动任务（`queued` / `running`）进入 `failed`（`JOB_ACTIVE`），不会被删。
+- `POST /api/library/batch-delete` 逐条调用索引删除，**固定 `delete_file=False`**，磁盘产物与
+  sidecar 保留；不会出现“批量删文件”的路径。
+- 两个端点都逐条执行、无事务回滚；`deleted` 是成功 id，`failed` 的 id 可原样再次提交重试。
 
 入队语义：
 
@@ -1116,6 +1126,7 @@ Windows 设备名或以点结尾。
 | GET | `/api/library/{id}` | 作品详情：尺寸、时长、模型、seed、argv、路径 |
 | PATCH | `/api/library/{id}` | 更新 `{ favorite, tags }` |
 | DELETE | `/api/library/{id}?delete_file=` | 移除索引；`delete_file=1` 连磁盘文件一起删 |
+| POST | `/api/library/batch-delete` | 批量移除索引 `{ ids: string[] }`（≤ 500，去重）；固定保留磁盘文件与 sidecar。返回 `{ deleted, deletedCount, failed }`，失败项带 `{ id, code, message }` |
 | POST | `/api/library/scan` | 重新扫描输出目录，返回统计 |
 | GET | `/api/library/{id}/spec` | 取该作品的归一化 Spec（一键复现） |
 | GET | `/api/library/{id}/renderspec` | 读取成品内嵌的 RenderSpec，返回 `{ spec, source, issues }` |
@@ -1124,6 +1135,7 @@ Windows 设备名或以点结尾。
 | GET | `/api/files/thumb?path=&size=` | 磁盘缓存的缩略图；图片走 GDI+，视频用 ffmpeg 抽帧；检测不到 ffmpeg 时视频 / 音频返回 415 |
 | GET | `/api/files/meta?path=` | 单文件探测 |
 
+批量移除与单条「移除」都只从索引移除、不删磁盘文件；单条 API 的 `delete_file=1` 仍可直接删文件。
 **文件访问白名单只认索引行**（外加任务产物）：手工放进输出目录的文件必须先
 `POST /api/library/scan` 才能流式访问，否则 403。缩略图缓存按
 `path + mtime + size` 命中，未命中时图片用 GDI+ 现渲染；视频用依赖探测找到的 ffmpeg

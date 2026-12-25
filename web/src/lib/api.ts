@@ -8,6 +8,7 @@ import type {
   AssetProbe,
   AssetUnderstanding,
   AssetUnderstandRequest,
+  BatchDeleteResult,
   BatchRequest,
   BatchResult,
   Bootstrap,
@@ -473,6 +474,11 @@ export const api = {
     request<{ ok: boolean; path: string }>(`/api/jobs/${encodeURIComponent(id)}/reveal`, { method: "POST" }),
   deleteJob: (id: string) =>
     request<{ ok: boolean; jobId: string }>(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  batchDeleteJobs: (ids: string[]) =>
+    request<BatchDeleteResult>("/api/jobs/batch-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
   thumbUrl: (path: string, size = 512) =>
     `/api/media/thumb?${new URLSearchParams({ path, size: String(size) })}`,
   // 作品库文件访问：只放行索引里的路径（后端校验）
@@ -503,6 +509,11 @@ export const api = {
       `/api/library/${encodeURIComponent(id)}${deleteFile ? "?delete_file=1" : ""}`,
       { method: "DELETE" },
     ),
+  batchDeleteLibrary: (ids: string[]) =>
+    request<BatchDeleteResult>("/api/library/batch-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
   librarySpec: (id: string) =>
     request<{ spec: Spec }>(`/api/library/${encodeURIComponent(id)}/spec`),
   libraryRenderspec: (id: string) =>

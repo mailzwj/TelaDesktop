@@ -216,6 +216,72 @@ def test_delete_missing_job(client_env) -> None:
     assert client.delete("/api/jobs/20261207-000000-deadbeef").status_code == 404
 
 
+def _finished_job(ctx, title: str = "done") -> str:
+    job = ctx.jobs.create({"mode": "i2v"}, title=title, argv=[], display="")
+    ctx.jobs.finish(job["id"], "succeeded", exit_code=0)
+    return job["id"]
+
+
+def test_batch_delete_finished_jobs(client_env) -> None:
+    client, ctx, _tmp = client_env
+    first = _finished_job(ctx, "first")
+    second = _finished_job(ctx, "second")
+
+    response = client.post(
+        "/api/jobs/batch-delete",
+        json={"ids": [first, second, first]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] == [first, second]
+    assert body["deletedCount"] == 2
+    assert body["failed"] == []
+    assert client.get(f"/api/jobs/{first}").status_code == 404
+    assert client.get(f"/api/jobs/{second}").status_code == 404
+    deleted_events = [event for event in ctx.bus.history() if event.type == "job.deleted"]
+    assert [event.data["jobId"] for event in deleted_events] == [first, second]
+
+
+def test_batch_delete_reports_active_and_missing_jobs(client_env) -> None:
+    client, ctx, _tmp = client_env
+    finished = _finished_job(ctx, "finished")
+    running = ctx.jobs.create({"mode": "i2v"}, title="running", argv=[], display="")["id"]
+    ctx.jobs.mark_started(running, pid=None, engine_version="0.4.27")
+    queued = ctx.jobs.create({"mode": "i2v"}, title="queued", argv=[], display="")["id"]
+    missing = "20261207-000000-deadbeef"
+
+    response = client.post(
+        "/api/jobs/batch-delete",
+        json={"ids": [finished, running, queued, missing]},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] == [finished]
+    assert body["deletedCount"] == 1
+    assert [(item["id"], item["code"]) for item in body["failed"]] == [
+        (running, "JOB_ACTIVE"),
+        (queued, "JOB_ACTIVE"),
+        (missing, "JOB_NOT_FOUND"),
+    ]
+    assert client.get(f"/api/jobs/{running}").status_code == 200
+    assert client.get(f"/api/jobs/{queued}").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [[], [f"job-{index}" for index in range(501)]],
+)
+def test_batch_delete_rejects_empty_or_oversized_payload(client_env, ids) -> None:
+    client, _ctx, _tmp = client_env
+
+    response = client.post("/api/jobs/batch-delete", json={"ids": ids})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "JOB_BATCH_INVALID"
+
+
 def test_artifact_preview_and_thumb(client_env) -> None:
     """Artefacts recorded on a job are previewable even outside allowed roots."""
     import struct

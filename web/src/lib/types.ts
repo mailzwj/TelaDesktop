@@ -1441,6 +1441,19 @@ export interface BatchResult {
   policy: FailurePolicy;
 }
 
+export interface BatchDeleteFailure {
+  id: string;
+  code: string;
+  message: string;
+}
+
+/** Result of a batch delete (jobs or library); failures are reported per id. */
+export interface BatchDeleteResult {
+  deleted: string[];
+  deletedCount: number;
+  failed: BatchDeleteFailure[];
+}
+
 /** Portable queue document (`GET /api/queue/export` and `POST /api/queue/import`). */
 export interface QueueExport {
   schema: number;

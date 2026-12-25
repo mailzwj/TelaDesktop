@@ -19,6 +19,7 @@ import {
   usePageMeta,
 } from "../components/ui";
 import { LibraryCard, MediaPreview } from "../components/library/LibraryCard";
+import { SelectionBar } from "../components/SelectionBar";
 import { bytes, dateTime } from "../lib/format";
 
 const PAGE_SIZE = 48;
@@ -54,6 +55,9 @@ export function LibraryPage({
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [selectedId, setSelectedId] = useState(initialItemId || "");
   const [confirmDelete, setConfirmDelete] = useState<{ item: LibraryItem; deleteFile: boolean } | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [confirmBatchRemove, setConfirmBatchRemove] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 250);
@@ -83,6 +87,53 @@ export function LibraryPage({
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
   const modes = listQuery.data?.modes ?? [];
+  const batchIds = useMemo(
+    () => items.filter((item) => picked.has(item.id)).map((item) => item.id),
+    [items, picked],
+  );
+  const allSelected = items.length > 0 && items.every((item) => picked.has(item.id));
+
+  // Batch selection is scoped to the loaded grid: a new filter starts clean;
+  // "load more" keeps the old selection (and does not auto-select new rows).
+  useEffect(() => {
+    setPicked(new Set());
+  }, [debounced, kind, mode, favorite, sort]);
+
+  useEffect(() => {
+    // No data yet (first load / load-more / filter change): keep the selection;
+    // only a loaded list can prove an id is gone.
+    if (!listQuery.data) return;
+    setPicked((current) => {
+      if (current.size === 0) return current;
+      const allowed = new Set(items.map((item) => item.id));
+      const next = new Set([...current].filter((id) => allowed.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [items, listQuery.data]);
+
+  const enterBatch = () => {
+    setPicked(new Set());
+    setBatchMode(true);
+  };
+
+  const exitBatch = () => {
+    setPicked(new Set());
+    setBatchMode(false);
+    setConfirmBatchRemove(false);
+  };
+
+  const togglePick = (id: string) => {
+    setPicked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    setPicked(allSelected ? new Set() : new Set(items.map((item) => item.id)));
+  };
 
   const selected = useMemo(() => {
     if (!selectedId) return items[0] ?? null;
@@ -164,6 +215,42 @@ export function LibraryPage({
     onError: (error) => toast.error("删除失败", error instanceof ApiError ? error.message : String(error)),
   });
 
+  const removeMany = useMutation({
+    mutationFn: (ids: string[]) => api.batchDeleteLibrary(ids),
+    onSuccess: async (result) => {
+      for (const id of result.deleted) {
+        queryClient.removeQueries({ queryKey: ["library-item", id] });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["library"] });
+      setConfirmBatchRemove(false);
+      if (selectedId && result.deleted.includes(selectedId)) setSelectedId("");
+      if (result.failed.length === 0) {
+        setPicked(new Set());
+        setBatchMode(false);
+        toast.success(
+          "已从作品库移除",
+          `共 ${result.deletedCount} 件作品；磁盘文件保留`,
+        );
+      } else {
+        setPicked(new Set(result.failed.map((item) => item.id)));
+        const reasons = [...new Set(result.failed.map((item) => item.message).filter(Boolean))]
+          .slice(0, 2)
+          .join("；");
+        toast.warn(
+          `已移除 ${result.deletedCount} 件作品，${result.failed.length} 件失败`,
+          reasons || "未移除的项目已保留",
+        );
+      }
+    },
+    onError: (error) => {
+      setConfirmBatchRemove(false);
+      toast.error(
+        "批量移除失败",
+        error instanceof ApiError ? error.message : String(error),
+      );
+    },
+  });
+
   const reproduce = useMutation({
     mutationFn: (item: LibraryItem) => api.librarySpec(item.id),
     onSuccess: async (result, item) => {
@@ -233,7 +320,7 @@ export function LibraryPage({
             {listQuery.isLoading ? "正在扫描输出目录…" : `共 ${total} 件作品 · 自动索引输出目录与任务产物`}
           </p>
         </div>
-        <div className="row gap-2">
+        <div className="row gap-2 wrap">
           <div className="library-search">
             <Search size={14} />
             <Input
@@ -243,6 +330,16 @@ export function LibraryPage({
               aria-label="搜索作品"
             />
           </div>
+          {!batchMode && (
+            <Button
+              variant="secondary"
+              icon={<Trash2 size={14} />}
+              onClick={enterBatch}
+              disabled={items.length === 0}
+            >
+              批量移除
+            </Button>
+          )}
           <Tooltip content="重新扫描输出目录">
             <Button
               variant="ghost"
@@ -289,6 +386,19 @@ export function LibraryPage({
 
       <div className="library-layout">
         <div className="library-grid-wrap">
+          {batchMode && (
+            <SelectionBar
+              count={batchIds.length}
+              allSelected={allSelected}
+              canSelectAll={items.length > 0}
+              onToggleAll={toggleAll}
+              onDelete={() => setConfirmBatchRemove(true)}
+              onExit={exitBatch}
+              deleting={removeMany.isPending}
+              deleteLabel="移除选中"
+              hint="仅从作品库移除，磁盘文件保留"
+            />
+          )}
           {listQuery.isLoading ? (
             <div className="library-loading">
               <Spinner size={16} /> 正在建立索引…
@@ -331,6 +441,9 @@ export function LibraryPage({
                     item={item}
                     active={selected?.id === item.id}
                     onSelect={() => setSelectedId(item.id)}
+                    selectable={batchMode}
+                    selected={batchMode && picked.has(item.id)}
+                    onToggle={() => togglePick(item.id)}
                   />
                 ))}
               </div>
@@ -494,6 +607,19 @@ export function LibraryPage({
         tone="danger"
         loading={remove.isPending}
         onConfirm={() => confirmDelete && remove.mutate(confirmDelete)}
+      />
+
+      <ConfirmDialog
+        open={confirmBatchRemove}
+        onOpenChange={setConfirmBatchRemove}
+        title="从作品库移除选中的作品"
+        description={`将已选 ${batchIds.length} 件作品从作品库索引中移除；磁盘上的产物文件会保留。`}
+        confirmLabel={`移除 ${batchIds.length} 件`}
+        tone="danger"
+        loading={removeMany.isPending}
+        onConfirm={() => {
+          if (batchIds.length > 0) removeMany.mutate(batchIds);
+        }}
       />
     </div>
   );

@@ -155,6 +155,10 @@ STARTED_AT = time.time()
 # TAEH3 keyframes arrive ~220 ms apart; 4 fps matches the engine's own HUD
 # animation without turning the SSE stream or the PNG writes into a firehose.
 PREVIEW_FPS = 4
+# A single batch delete request is bounded: the queue returns at most 200 rows
+# and the library at most 200 per page, so this is generous without letting a
+# malformed request walk the whole jobs directory.
+BATCH_DELETE_LIMIT = 500
 # Manifest id of the optional TAEH3 preview decoder (``vae_approx/``).
 TAEH3_MODEL_ID = "vae-taeh3-preview"
 
@@ -412,6 +416,10 @@ class BatchPayload(BaseModel):
     nameTemplate: str = ""
 
 
+class BatchDeletePayload(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+
+
 class LibraryPatch(BaseModel):
     favorite: bool | None = None
     tags: list[str] | None = None
@@ -525,6 +533,7 @@ def _status_for(code: str) -> int:
         "MODEL_IDS_EMPTY",
         "JOB_BATCH_TOO_LARGE",
         "JOB_BATCH_INVALID",
+        "LIBRARY_BATCH_INVALID",
         "ENGINE_GPU_UNSUPPORTED",
         "ENGINE_SM75_KERNEL_REQUIRED",
         # Storyboard problems are all fixable by editing the board.
@@ -648,6 +657,27 @@ def _status_for(code: str) -> int:
     if code.endswith("_CANCELLED"):
         return 409
     return 400
+
+
+def _batch_delete_ids(raw: Any, error_code: str) -> list[str]:
+    """Deduplicate ids and enforce the batch bound (order is preserved)."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        value = str(item or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        cleaned.append(value)
+    if not cleaned:
+        raise JobError("请选择要删除的条目", error_code)
+    if len(cleaned) > BATCH_DELETE_LIMIT:
+        raise JobError(
+            f"一次最多删除 {BATCH_DELETE_LIMIT} 项",
+            error_code,
+            f"收到 {len(cleaned)} 项",
+        )
+    return cleaned
 
 
 def _redact(value: Any) -> Any:
@@ -3562,6 +3592,50 @@ def create_app(ctx: AppContext) -> FastAPI:
             )
         return {"jobs": jobs, "count": len(jobs), "policy": payload.failurePolicy}
 
+    @app.post("/api/jobs/batch-delete")
+    async def jobs_batch_delete(payload: BatchDeletePayload) -> dict[str, Any]:
+        """Delete many finished job records; active jobs stay and are reported."""
+        ids = _batch_delete_ids(payload.ids, "JOB_BATCH_INVALID")
+
+        def run() -> dict[str, Any]:
+            deleted: list[str] = []
+            failed: list[dict[str, str]] = []
+            for job_id in ids:
+                try:
+                    job = ctx.jobs.get(job_id)
+                except JobError as exc:
+                    failed.append({"id": job_id, "code": exc.code, "message": exc.message})
+                    continue
+                if job["status"] in {"queued", "running"}:
+                    failed.append(
+                        {
+                            "id": job_id,
+                            "code": "JOB_ACTIVE",
+                            "message": "任务仍在进行中，请先取消再删除",
+                        }
+                    )
+                    continue
+                try:
+                    ctx.jobs.delete(job_id)
+                except JobError as exc:
+                    failed.append({"id": job_id, "code": exc.code, "message": exc.message})
+                    continue
+                except Exception as exc:  # noqa: BLE001 - reported per id
+                    log.exception("batch delete failed for job %s", job_id)
+                    failed.append(
+                        {"id": job_id, "code": "JOB_DELETE_FAILED", "message": str(exc)}
+                    )
+                    continue
+                deleted.append(job_id)
+                ctx.bus.publish("job.deleted", {"jobId": job_id})
+            return {
+                "deleted": deleted,
+                "deletedCount": len(deleted),
+                "failed": failed,
+            }
+
+        return await run_in_threadpool(run)
+
     @app.get("/api/queue/export")
     async def queue_export(includeFinished: bool = True, limit: int = 200) -> dict[str, Any]:
         status = None if includeFinished else "queued"
@@ -3730,6 +3804,50 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def library_scan() -> dict[str, Any]:
         stats = await run_in_threadpool(_scan_library, ctx)
         return {"scan": stats}
+
+    @app.post("/api/library/batch-delete")
+    async def library_batch_delete(payload: BatchDeletePayload) -> dict[str, Any]:
+        """Remove many index entries; disk files and sidecars are always kept."""
+        ids = _batch_delete_ids(payload.ids, "LIBRARY_BATCH_INVALID")
+
+        def run() -> dict[str, Any]:
+            deleted: list[str] = []
+            failed: list[dict[str, str]] = []
+            for key in ids:
+                try:
+                    ctx.library.delete(key, delete_file=False)
+                except KeyError:
+                    failed.append(
+                        {
+                            "id": key,
+                            "code": "LIBRARY_NOT_FOUND",
+                            "message": "作品不存在或已被删除",
+                        }
+                    )
+                    continue
+                except OSError as exc:
+                    failed.append(
+                        {
+                            "id": key,
+                            "code": "LIBRARY_DELETE_FAILED",
+                            "message": str(exc),
+                        }
+                    )
+                    continue
+                except Exception as exc:  # noqa: BLE001 - reported per id
+                    log.exception("batch delete failed for library item %s", key)
+                    failed.append(
+                        {"id": key, "code": "LIBRARY_DELETE_FAILED", "message": str(exc)}
+                    )
+                    continue
+                deleted.append(key)
+            return {
+                "deleted": deleted,
+                "deletedCount": len(deleted),
+                "failed": failed,
+            }
+
+        return await run_in_threadpool(run)
 
     @app.get("/api/library/{item_id}")
     async def library_item(item_id: str) -> dict[str, Any]:
