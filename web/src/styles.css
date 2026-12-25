@@ -7353,18 +7353,51 @@ html[data-reduce-motion="true"] *::after {
   align-items: start;
 }
 
-/* The side column is wide enough for the model card and the global-reference
-   rows, but the shared asset layout still spends too much on the size input.
-   Tighten it here so file names and image metadata keep a readable width. */
+/* The side column is fixed at 480px, and the shared asset row is a single
+   flex line. With the prompt-only toggle (tela 0.5.20+), slot + thumb + a
+   140px file-name minimum + size input + four action buttons no longer fit;
+   the card's overflow:hidden then cuts off the last button (delete).
+   Put the optional controls on a second line here, so the actions always
+   stay inside the row and file names keep a useful width. */
 .storyboard-side .asset-row {
-  gap: 7px;
+  display: grid;
+  grid-template-columns: 26px 38px minmax(0, 1fr) auto;
+  column-gap: 7px;
+  row-gap: 4px;
+  align-items: center;
+}
+
+.storyboard-side .asset-slot-no {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.storyboard-side .asset-thumb {
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .storyboard-side .asset-main {
-  min-width: 140px;
+  grid-column: 3;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.storyboard-side .asset-actions {
+  grid-column: 4;
+  grid-row: 1;
+}
+
+.storyboard-side .asset-prompt-only {
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: start;
 }
 
 .storyboard-side .asset-size-input {
+  grid-column: 4;
+  grid-row: 2;
+  justify-self: end;
   width: 92px;
 }
 
