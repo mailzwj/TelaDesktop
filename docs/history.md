@@ -34,13 +34,17 @@
 > `POST /api/library/batch-delete` 与 `LIBRARY_BATCH_INVALID`；删除成功后刷新列表并退出批量模式，
 > 部分失败时保留失败项可重试。
 >
-> 验证：`pytest` **1476 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1804 modules，
-> `index-6TW8-NvX.js` 974,069 B / `index-C4v5iFm1.css` 133,820 B）；
+> 作品库导出修复（`3ad7efa`）：音频等无内置预览类型的「下载」改「导出」；原 `<a download>`
+> 在 WebView2 下无响应，改为系统保存对话框 + `POST /api/library/{id}/export` 由后端复制文件；
+> 音频任务的保存端点复用同一复制逻辑。
+>
+> 验证：`pytest` **1479 passed**；`tsc --noEmit` 通过；`pnpm build` 通过（1804 modules，
+> `index-CaTAIReY.js` 974,626 B / `index-C4v5iFm1.css` 133,820 B）；
 > `build.ps1 -Version 0.18.1` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；
 > 冒烟 `/api/health` 返回 `version 0.18.1`（RTX 5090 / 驱动 621.47、引擎 installable）。
 >
-> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,127,594 B，SHA256
-> `EDE16FE69D502ABD81DE910AB19B5A658E54AE5EF0EB506B02B33815B99AA0B2`），
+> 产物：`dist\TelaDesktop-Setup-0.18.1.exe`（23,125,761 B，SHA256
+> `482898D3C3071C17259DB5159C9C7A12756586522E941EAC10FB3D73471754D4`），
 > 同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.1.exe`（同 SHA256）；
 > 未内置引擎；详见 `docs/release-0.18.1.md`。
 
