@@ -43,6 +43,7 @@ import { StoryboardPage } from "./pages/Storyboard";
 import { PromptAssistantPage } from "./pages/PromptAssistant";
 import { AudioAsrPage } from "./pages/AudioAsr";
 import { AudioClonePage } from "./pages/AudioClone";
+import { TutorialsPage } from "./pages/Tutorials";
 
 export default function App() {
   const bootstrapQuery = useBootstrap();
@@ -279,6 +280,8 @@ export default function App() {
         return <PromptAssistantPage onNavigate={navigate} />;
       case "serve":
         return <ServePage onNavigate={navigate} />;
+      case "tutorials":
+        return <TutorialsPage />;
       case "overview":
         return <OverviewPage bootstrap={bootstrap} onNavigate={navigate} />;
       default:

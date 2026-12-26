@@ -24,6 +24,8 @@ datas = [
     (str(ROOT / "resources" / "models" / "manifest.json"), "resources/models"),
     # H3 prompt-writing skill, read by app/prompt_h3.load_skill().
     (str(ROOT / "resources" / "skills"), "resources/skills"),
+    # Video tutorials manifest + Douyin QR images, read by app/tutorials.py.
+    (str(ROOT / "resources" / "tutorials"), "resources/tutorials"),
     *webview_datas,
 ]
 

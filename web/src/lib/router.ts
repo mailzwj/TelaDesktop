@@ -31,6 +31,8 @@ export type Route =
   | { name: "prompt-assistant" }
   /** 本地服务控制台（tela serve）。 */
   | { name: "serve" }
+  /** 视频教程（内置二维码清单）。 */
+  | { name: "tutorials" }
   | { name: "notfound"; hash: string };
 
 export function parseHash(hash: string): Route {
@@ -73,6 +75,7 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === "settings") return { name: "settings", tab: parts[1] || "general" };
   if (parts[0] === "serve") return { name: "serve" };
+  if (parts[0] === "tutorials") return { name: "tutorials" };
   // The tools/serve placeholders were replaced by real pages; old links must
   // not 404. Any other `#/soon/<key>` now lands on the service console.
   if (parts[0] === "soon" && parts[1] === "tools") return { name: "tools" };
@@ -198,6 +201,8 @@ export function rememberableHash(route: Route): string | null {
       return "#/presets";
     case "serve":
       return "#/serve";
+    case "tutorials":
+      return "#/tutorials";
     case "settings":
       return settingsHash(route.tab || "general");
     default:

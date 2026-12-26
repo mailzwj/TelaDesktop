@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CirclePlay,
   Cpu,
   Film,
   Images,
@@ -69,6 +70,7 @@ const workspaceNav: NavEntry[] = [
 const systemNav: NavEntry[] = [
   { key: "serve", label: "服务", icon: <Server size={17} />, href: "#/serve" },
   { key: "settings", label: "设置", icon: <Settings size={17} />, href: settingsHash("general") },
+  { key: "tutorials", label: "使用教程", icon: <CirclePlay size={17} />, href: "#/tutorials" },
 ];
 
 export function Sidebar({

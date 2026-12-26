@@ -129,6 +129,7 @@ from .spec import (
     prepare_spec,
 )
 from .tools import MAX_STORYBOARD_BYTES, StoryboardError, StoryboardStore
+from .tutorials import TutorialError, image_path as tutorial_image_path, load_tutorials
 from .validate import (
     ValidationContext,
     dedupe_issues,
@@ -658,6 +659,12 @@ def _status_for(code: str) -> int:
         return 502
     if code in {"LLM_TIMEOUT", "LLM_LOAD_TIMEOUT", "SERVE_TIMEOUT"}:
         return 504
+    if code == "TUTORIALS_INVALID":
+        # Bundled resources are part of the build: if they are missing or
+        # malformed the installation is broken, not the user's request.
+        return 500
+    if code == "TUTORIAL_IMAGE_NOT_FOUND":
+        return 404
     if code.endswith("_CANCELLED"):
         return 409
     return 400
@@ -1768,6 +1775,12 @@ def create_app(ctx: AppContext) -> FastAPI:
             _error_payload(exc.code, exc.message, ""), status_code=_status_for(exc.code)
         )
 
+    @app.exception_handler(TutorialError)
+    async def tutorial_error_handler(_request: Request, exc: TutorialError):
+        return JSONResponse(
+            _error_payload(exc.code, exc.message, exc.detail), status_code=_status_for(exc.code)
+        )
+
     @app.exception_handler(JobError)
     async def job_error_handler(_request: Request, exc: JobError):
         return JSONResponse(
@@ -2030,6 +2043,37 @@ def create_app(ctx: AppContext) -> FastAPI:
             raise HTTPException(status_code=400, detail="仅允许打开 http(s) 链接")
         ok = webbrowser.open(url)
         return {"ok": bool(ok), "url": url}
+
+    # ------------------------------------------------------------------
+    # video tutorials（内置资源：清单 + 抖音二维码）
+    # ------------------------------------------------------------------
+    @app.get("/api/tutorials")
+    async def tutorials_list() -> dict[str, Any]:
+        items = await run_in_threadpool(load_tutorials)
+        return {
+            "tutorials": [
+                {
+                    "id": item["id"],
+                    "title": item["title"],
+                    "url": item["url"],
+                    "imageUrl": f"/api/tutorials/{item['id']}/qr",
+                }
+                for item in items
+            ]
+        }
+
+    @app.get("/api/tutorials/{tutorial_id}/qr")
+    async def tutorial_qr(tutorial_id: str) -> Response:
+        items = await run_in_threadpool(load_tutorials)
+        match = next((item for item in items if item["id"] == tutorial_id), None)
+        if match is None:
+            raise TutorialError("教程不存在", code="TUTORIAL_IMAGE_NOT_FOUND", detail=tutorial_id[:80])
+        target = await run_in_threadpool(tutorial_image_path, match["image"])
+        response = FileResponse(target, media_type="image/png")
+        # Bundled, immutable content. ``private`` keeps it out of shared caches
+        # in LAN mode; the session cookie already gates the route.
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        return response
 
     @app.get("/api/logs/tail")
     async def logs_tail(file: str = "", lines: int = 200) -> dict[str, Any]:

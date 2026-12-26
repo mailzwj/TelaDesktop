@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "note": "视频教程清单：按数组顺序展示；image 是 resources/tutorials/ 下的二维码文件名，url 是抖音视频链接（点击后在外部浏览器打开）。",
+  "tutorials": [
+    {
+      "id": "t01",
+      "title": "第一集：软件安装、引擎配置、基础用法演示",
+      "url": "https://v.douyin.com/j9g2VhXSvjs/",
+      "image": "t01.png"
+    },
+    {
+      "id": "t02",
+      "title": "第二集：外部依赖配置 - ffmpeg、llama.cpp、audio.cpp",
+      "url": "https://v.douyin.com/tdczl5qBeP0/",
+      "image": "t02.png"
+    },
+    {
+      "id": "t03",
+      "title": "第三集：资产管理、下载中心、长视频生成、ComfyUI模型集成",
+      "url": "https://v.douyin.com/R3e41lWbNN8/",
+      "image": "t03.png"
+    },
+    {
+      "id": "t04",
+      "title": "第四集：故事板、提示词助手、网络服务",
+      "url": "https://v.douyin.com/xb7047wDAsc/",
+      "image": "t04.png"
+    },
+    {
+      "id": "t05",
+      "title": "第五集：SelfLift、采样过程预览、视频配音、素材理解及故事板优化",
+      "url": "https://v.douyin.com/FQKH8w9X3Oo/",
+      "image": "t05.png"
+    },
+    {
+      "id": "t06",
+      "title": "第六集：极简生成、中文提示词、多主题",
+      "url": "https://v.douyin.com/ws0SeWIBBYo/",
+      "image": "t06.png"
+    },
+    {
+      "id": "t07",
+      "title": "第七集：MV制作、优化极简生成",
+      "url": "https://v.douyin.com/h0KOwEleszQ/",
+      "image": "t07.png"
+    },
+    {
+      "id": "t08",
+      "title": "第八集：语音识别、音色克隆、20系适配",
+      "url": "https://v.douyin.com/2ykuPwaSXxo/",
+      "image": "t08.png"
+    }
+  ]
+}

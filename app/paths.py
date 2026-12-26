@@ -210,6 +210,22 @@ def models_manifest_path() -> Path:
     return app_dir() / "resources" / "models" / "manifest.json"
 
 
+def tutorials_dir() -> Path:
+    """Bundled video-tutorial QR images (``resources/tutorials``)."""
+    bundled = resource_root() / "resources" / "tutorials"
+    if bundled.is_dir():
+        return bundled
+    return app_dir() / "resources" / "tutorials"
+
+
+def tutorials_manifest_path() -> Path:
+    """Bundled tutorial manifest (``resources/tutorials/manifest.json``)."""
+    bundled = resource_root() / "resources" / "tutorials" / "manifest.json"
+    if bundled.is_file():
+        return bundled
+    return app_dir() / "resources" / "tutorials" / "manifest.json"
+
+
 def library_dir() -> Path:
     """作品库索引与缩略图缓存。"""
     return data_root() / "library"

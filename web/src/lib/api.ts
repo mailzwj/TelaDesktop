@@ -73,6 +73,7 @@ import type {
   StoryboardPreflight,
   StoryboardShot,
   StoryboardSummary,
+  Tutorial,
 } from "./types";
 
 export class ApiError extends Error {
@@ -346,6 +347,8 @@ export const api = {
       body: JSON.stringify({ queue, failurePolicy }),
     }),
   presets: () => request<{ presets: Preset[] }>("/api/presets"),
+  // 视频教程：清单与二维码都来自内置 resources/tutorials，元数据不在前端硬编码。
+  tutorials: () => request<{ tutorials: Tutorial[] }>("/api/tutorials"),
   savePreset: (payload: { id: string; title: string; spec: Spec }) =>
     request<{ preset: Preset }>("/api/presets", { method: "POST", body: JSON.stringify(payload) }),
   deletePreset: (id: string) =>

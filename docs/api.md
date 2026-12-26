@@ -299,6 +299,8 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | GET | `/api/system/ports?port=` | 端口占用探测：`{ port, free, inUse }` |
 | GET | `/api/system/access` | 访问状态：`{ bindHost, port, loopback, wildcard, lanUrls, localUrl, secretRequired, secretSet, secretMandatory, secretSource, secretVisible, secret }`。字段含义见 §1.2 的「访问状态契约」。`secret` 只对本机来源或过了口令门的请求返回，否则为 `null` |
 | POST | `/api/system/open-external` | 用默认浏览器打开 `{ url }`，仅允许 http(s) |
+| GET | `/api/tutorials` | 内置视频教程清单（`resources/tutorials/manifest.json`），按清单顺序返回 `{ tutorials: [{ id, title, url, imageUrl }] }` |
+| GET | `/api/tutorials/{id}/qr` | 教程二维码 PNG（`image/png`）；`Cache-Control: private, max-age=3600`；未知 id 返回 `404 TUTORIAL_IMAGE_NOT_FOUND` |
 | POST | `/api/system/diagnostics` | 生成诊断 zip：`{ includeSettings, includeLogs }`，返回 `path` / `sizeBytes` / `createdAt` |
 | GET | `/api/logs/tail?file=&lines=` | 应用日志尾部；`file` 必须位于 `logs/` 下 |
 | GET | `/api/instance` | 当前实例的 `pid` / `port` / `token` / `dataRoot`（仅本机可见） |
@@ -1219,3 +1221,5 @@ store 与 TanStack Query 缓存；不要在多个组件里重复创建连接。
 - 不存在时（纯后端开发）返回一个占位页，提示先 `cd web; pnpm build`；
 - `/assets/*` 带 `Cache-Control: public, max-age=31536000, immutable`，
   HTML 带 `Cache-Control: no-store`。
+- 教程二维码不在 `web/dist` 内：`GET /api/tutorials/{id}/qr` 从打包的
+  `resources/tutorials/` 读取 PNG，返回 `Cache-Control: private, max-age=3600`。

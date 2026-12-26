@@ -258,6 +258,16 @@ export function usePresets() {
   });
 }
 
+/** Bundled video tutorials; static for the lifetime of the process. */
+export function useTutorials() {
+  return useQuery({
+    queryKey: ["tutorials"],
+    queryFn: () => api.tutorials().then((data) => data.tutorials),
+    staleTime: Infinity,
+    retry: 0,
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* storyboards (M5)                                                   */
 /* ------------------------------------------------------------------ */

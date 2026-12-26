@@ -1838,3 +1838,17 @@ export interface MvPromptValidateRequest {
   singerName: string;
   lyrics: string;
 }
+
+/* ------------------------------------------------------------------ */
+/* video tutorials                                                     */
+/* ------------------------------------------------------------------ */
+
+/** One bundled tutorial episode (`GET /api/tutorials`). */
+export interface Tutorial {
+  id: string;
+  title: string;
+  /** Douyin link, opened in the system browser. */
+  url: string;
+  /** Authenticated same-origin QR image URL (`/api/tutorials/<id>/qr`). */
+  imageUrl: string;
+}
