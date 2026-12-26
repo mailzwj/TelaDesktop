@@ -939,3 +939,147 @@ def test_default_output_path_uses_canvas_kind() -> None:
     )
     assert default_output_path(still).lower().endswith(".png")
     assert default_output_path(clip).lower().endswith(".mp4")
+
+
+def _ideogram_spec(**raw):
+    base = {
+        "mode": "ideogram",
+        "model": {"checkpoint": "ideogram_4.6_int8_convrot.safetensors"},
+        "prompt": {"text": "A red ball on a wooden table"},
+        "sampling": {"sampler": "euler", "steps": 12, "cfg": 1.0},
+        "quant": {"dit": "int8", "text": "int8"},
+        "output": {
+            "dir": "D:/out",
+            "name": "poster.png",
+            "seed": 42,
+            "aspect": "1:1",
+            "megapixels": 1.048576,
+        },
+    }
+    base.update(raw)
+    spec, _issues = prepare_spec(base)
+    return spec
+
+
+def test_ideogram_t2i_golden_argv() -> None:
+    spec = _ideogram_spec()
+    args = build_args(
+        spec,
+        prompt_path="D:/jobs/1/assets/prompt.txt",
+        output_path="D:/out/poster.png",
+    )
+    assert args == [
+        "render",
+        "--checkpoint",
+        "ideogram_4.6_int8_convrot.safetensors",
+        "--width",
+        "1024",
+        "--height",
+        "1024",
+        "--prompt",
+        "@D:/jobs/1/assets/prompt.txt",
+        "--steps",
+        "12",
+        "--sampler",
+        "euler",
+        "--cfg",
+        "1",
+        "--quant",
+        "dit=int8",
+        "--quant",
+        "text=int8",
+        "--seed",
+        "42",
+        "--name",
+        "poster.png",
+        "-o",
+        "D:/out/poster.png",
+    ]
+
+
+def test_ideogram_snapback_auto_follows_reference_count() -> None:
+    one = _ideogram_spec(refs=[{"kind": "image", "path": "D:/refs/a.png"}])
+    args = build_args(one, prompt_path="p.txt", output_path="o.png")
+    assert "--snapback" not in args
+    assert "--width" not in args and "--height" not in args
+    assert args[args.index("--ref") + 1] == "D:/refs/a.png"
+
+    for count in (2, 3):
+        refs = [{"kind": "image", "path": f"D:/refs/{i}.png"} for i in range(count)]
+        spec = _ideogram_spec(refs=refs)
+        args = build_args(spec, prompt_path="p.txt", output_path="o.png")
+        assert args[args.index("--snapback") + 1] == "off"
+
+
+def test_ideogram_explicit_snapback_and_geometry() -> None:
+    spec = _ideogram_spec(
+        refs=[{"kind": "image", "path": "D:/refs/a.png"}],
+        ideogram={"snapback": "on", "followRefSize": False},
+    )
+    args = build_args(spec, prompt_path="p.txt", output_path="o.png")
+    assert args[args.index("--snapback") + 1] == "on"
+    assert args[args.index("--width") + 1] == "1024"
+    assert args[args.index("--height") + 1] == "1024"
+
+
+def test_ideogram_never_emits_h3_only_flags() -> None:
+    spec = _ideogram_spec(
+        model={
+            "checkpoint": "ideogram_4.6_int8_convrot.safetensors",
+            "loras": [{"path": "D:/loras/style.safetensors", "strength": 0.8, "mode": "fold"}],
+        },
+        refs=[
+            {"kind": "image", "path": "D:/refs/a.png"},
+            {"kind": "video", "path": "D:/refs/guide.mp4"},
+        ],
+        firstFrame="D:/frames/first.png",
+        lastFrame="D:/frames/last.png",
+        extend=[{"path": "D:/x.mp4", "frames": 39, "at": -1, "noAudio": False, "soft": False}],
+        latentUpscale={
+            "enabled": True,
+            "model": "up.safetensors",
+            "stage1Steps": 6,
+            "scale": 2,
+            "targetWidth": 1920,
+            "targetHeight": 1088,
+        },
+        sampling={
+            "sampler": "euler",
+            "steps": 12,
+            "cfg": 1.0,
+            "shift": "12/3",
+            "knots": "1,2",
+            "guidance": "2.5",
+            "slg": "1.0",
+        },
+    )
+    args = build_args(spec, prompt_path="p.txt", output_path="o.png")
+    forbidden = {
+        "--image-vae",
+        "--dwd-adapter",
+        "--shift",
+        "--knots",
+        "--guidance",
+        "--slg",
+        "--dial",
+        "--audio",
+        "--frames",
+        "--crf",
+        "--pix-fmt",
+        "--first-frame",
+        "--last-frame",
+        "--latent-upscaler",
+        "--extend",
+        "--vae",
+        "--preset",
+    }
+    assert not (forbidden & set(args))
+    # Only image references are emitted; a leftover video ref is ignored.
+    assert args.count("--ref") == 1
+    assert "--lora" in args
+
+
+def test_ideogram_default_output_is_png() -> None:
+    spec = _ideogram_spec()
+    spec["output"]["name"] = ""
+    assert default_output_path(spec, fallback_dir="D:/out").endswith(".png")

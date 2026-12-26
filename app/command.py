@@ -313,6 +313,77 @@ def stored_storyboard_path(spec: dict[str, Any]) -> str:
     return str(storyboard.get("filePath") or "")
 
 
+IDEOGRAM_SAFE_QUANT_PARTS = ("dit", "text")
+
+
+def _ideogram_argv(
+    spec: dict[str, Any],
+    *,
+    prompt_path: str | None,
+    output_path: str | None = None,
+) -> list[str]:
+    """Render argv for the Ideogram 4.6 family.
+
+    Whitelist on purpose: H3 fields left over from a mode switch (image VAE,
+    shift/knots/guidance, audio, windowing, extend, latent upscaler, keyframes)
+    must never reach an image render. tela 0.6.1 rejects the whole command on
+    the first unknown/unsupported flag.
+    """
+    argv = ["render"]
+    model = spec.get("model") or {}
+    _add(argv, "--checkpoint", model.get("checkpoint"))
+    _add(argv, "--preset", model.get("preset"))
+    for lora in model.get("loras") or []:
+        token = format_lora(lora)
+        if token:
+            argv.extend(["--lora", token])
+    out = spec.get("output") or {}
+    refs: list[dict[str, Any]] = []
+    for ref in spec.get("refs") or []:
+        if not isinstance(ref, dict) or str(ref.get("kind") or "") != "image":
+            continue
+        path = str(ref.get("path") or "").strip()
+        if path:
+            refs.append(ref)
+            argv.extend(["--ref", path])
+    ideogram = spec.get("ideogram") or {}
+    follow = bool(refs) and ideogram.get("followRefSize") is not False
+    if not follow:
+        try:
+            width = int(out.get("width") or 0)
+            height = int(out.get("height") or 0)
+        except (TypeError, ValueError, OverflowError):
+            width = height = 0
+        if width > 0 and height > 0:
+            argv.extend(["--width", str(width), "--height", str(height)])
+        else:
+            _add(argv, "--size", out.get("size"))
+    snapback = str(ideogram.get("snapback") or "auto").strip().lower()
+    if snapback in {"on", "off"}:
+        argv.extend(["--snapback", snapback])
+    elif snapback == "auto" and len(refs) >= 2:
+        # 0/1 ref: the engine default (on when output matches ref 0) is what
+        # users expect. 2-3 refs: compositing needs the whole image re-rendered.
+        argv.extend(["--snapback", "off"])
+    if prompt_path is not None:
+        argv.extend(["--prompt", f"@{prompt_path}"])
+    sampling = spec.get("sampling") or {}
+    for flag, key in (("--steps", "steps"), ("--sampler", "sampler"), ("--cfg", "cfg")):
+        _add(argv, flag, sampling.get(key))
+    quant = spec.get("quant") or {}
+    for part in IDEOGRAM_SAFE_QUANT_PARTS:
+        value = quant.get(part)
+        if value:
+            argv.extend(["--quant", f"{part}={value}"])
+    _add(argv, "--seed", out.get("seed"))
+    if str(out.get("metadata") or "embed") == "none":
+        argv.extend(["--metadata", "none"])
+    _add(argv, "--name", out.get("name"))
+    if output_path:
+        argv.extend(["-o", output_path])
+    return argv
+
+
 def _render_argv(
     spec: dict[str, Any],
     *,
@@ -327,6 +398,8 @@ def _render_argv(
     combined with ``--prompt`` (``--shots cannot be combined with --prompt``), so
     the storyboard path must not emit it either.
     """
+    if str(spec.get("mode") or "") == "ideogram":
+        return _ideogram_argv(spec, prompt_path=prompt_path, output_path=output_path)
     argv: list[str] = ["render"]
     model = spec.get("model") or {}
     mode = str(spec.get("mode") or "")
