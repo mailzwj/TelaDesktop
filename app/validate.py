@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -22,6 +23,7 @@ from .models import (
     infer_precision,
     lora_targets_adaln,
     missing_models,
+    read_checkpoint_family,
     read_dit_layout,
 )
 from .refmods import (
@@ -34,11 +36,13 @@ from .refmods import (
 )
 from .spec import (
     FRAMES_PER_SECOND,
+    IDEOGRAM_MODE,
     MODE_META,
     frames_for_duration,
     make_issue,
     normalize_size_expr,
     snap_dimension,
+    storyboard_max_shots,
 )
 from .util import cuda_key, version_key
 
@@ -46,6 +50,15 @@ MIN_CUDA = "12.8"
 SUPPORTED_SM = {"sm_75", "sm_86", "sm_89", "sm_120", "sm_121"}
 BLACKWELL = {"sm_120", "sm_121"}
 TURING_MIN_ENGINE = (0, 5, 20)
+IDEOGRAM_MIN_ENGINE = (0, 5, 21)
+IDEOGRAM_MAX_REFS = 3
+IDEOGRAM_MIN_SIDE = 256
+IDEOGRAM_MAX_SIDE = 8192
+IDEOGRAM_MAX_PIXELS = 4096 * 4096
+IDEOGRAM_MAX_ASPECT = 6.0
+IDEOGRAM_ALLOWED_QUANT = frozenset({"", "int8", "bf16"})
+FAMILY_H3 = "h3"
+FAMILY_IDEOGRAM = "ideogram4"
 SIX_SECTIONS = (
     "subject_definitions",
     "summary",
@@ -116,6 +129,34 @@ class ValidationContext:
     # missing *required* model offers a one-click download instead of sending the
     # user hunting for a file name.
     downloads: dict[str, Any] | None = None
+    model_family: str = FAMILY_H3
+
+
+def resolve_model_family(spec: dict[str, Any], ctx: ValidationContext) -> str:
+    """Which model family this spec's checkpoint belongs to.
+
+    The selected checkpoint is authoritative: the catalog's scan metadata first,
+    then the file header, then the conventional filename. An ideogram mode with
+    an empty checkpoint stays ``ideogram4`` so the missing-model rule owns that
+    error; an unreadable unknown file falls back to H3 and rule 36 asks for the
+    right checkpoint instead of silently pretending it is Ideogram.
+    """
+    mode = str(spec.get("mode") or "")
+    checkpoint = str((spec.get("model") or {}).get("checkpoint") or "").strip()
+    if not checkpoint:
+        return FAMILY_IDEOGRAM if mode == IDEOGRAM_MODE else FAMILY_H3
+    item = find_model(ctx.models, checkpoint, "diffusion") if ctx.models else None
+    family = str((item or {}).get("modelFamily") or "").strip()
+    if family:
+        return family
+    if "ideogram" in Path(checkpoint).name.lower():
+        return FAMILY_IDEOGRAM
+    candidate = str((item or {}).get("path") or checkpoint)
+    if Path(candidate).is_file():
+        probed = read_checkpoint_family(Path(candidate))
+        if probed:
+            return probed
+    return FAMILY_H3
 
 
 def _add(
@@ -200,41 +241,51 @@ def validate_spec(
 ) -> list[dict[str, Any]]:
     ctx = ctx or ValidationContext()
     issues: list[dict[str, Any]] = []
+    family = resolve_model_family(spec, ctx)
+    ctx.model_family = family
+    skip_h3 = family == FAMILY_IDEOGRAM
     _rule_gpu(spec, ctx, issues)
     _rule_frames(spec, ctx, issues)
     _rule_dimensions(spec, ctx, issues)
-    _rule_output_kind(spec, ctx, issues)
-    _rule_firstlast_refs(spec, ctx, issues)
-    _rule_mask_canvas(spec, ctx, issues)
-    _rule_inpaint(spec, ctx, issues)
-    _rule_pins(spec, ctx, issues)
-    _rule_negative_cfg(spec, ctx, issues)
-    _rule_lora_precision(spec, ctx, issues)
-    _rule_lcm_lora(spec, ctx, issues)
-    _rule_quant_arch(spec, ctx, issues)
-    _rule_quant_checkpoint(spec, ctx, issues)
-    _rule_vram_budget(spec, ctx, issues)
-    _rule_shift(spec, ctx, issues)
-    _rule_picture_refs(spec, ctx, issues)
-    _rule_prompt_sections(spec, ctx, issues)
+    if not skip_h3:
+        _rule_output_kind(spec, ctx, issues)
+        _rule_firstlast_refs(spec, ctx, issues)
+        _rule_mask_canvas(spec, ctx, issues)
+        _rule_inpaint(spec, ctx, issues)
+        _rule_pins(spec, ctx, issues)
+        _rule_negative_cfg(spec, ctx, issues)
+        _rule_lora_precision(spec, ctx, issues)
+        _rule_lcm_lora(spec, ctx, issues)
+        _rule_quant_arch(spec, ctx, issues)
+        _rule_quant_checkpoint(spec, ctx, issues)
+        _rule_vram_budget(spec, ctx, issues)
+        _rule_shift(spec, ctx, issues)
+        _rule_picture_refs(spec, ctx, issues)
+        _rule_prompt_sections(spec, ctx, issues)
     _rule_prompt_required(spec, ctx, issues)
-    _rule_dialogue(spec, ctx, issues)
+    if not skip_h3:
+        _rule_dialogue(spec, ctx, issues)
     _rule_models(spec, ctx, issues)
     _rule_output_dir(spec, ctx, issues)
     _rule_output_name(spec, ctx, issues)
-    _rule_window(spec, ctx, issues)
-    _rule_long_video(spec, ctx, issues)
-    _rule_window_prompt_beats(spec, ctx, issues)
+    if not skip_h3:
+        _rule_window(spec, ctx, issues)
+        _rule_long_video(spec, ctx, issues)
+        _rule_window_prompt_beats(spec, ctx, issues)
     _rule_storyboard(spec, ctx, issues)
     _rule_refmod(spec, ctx, issues)
     _rule_replay(spec, ctx, issues)
-    _rule_extend(spec, ctx, issues)
+    if not skip_h3:
+        _rule_extend(spec, ctx, issues)
     _rule_dub(spec, ctx, issues)
-    _rule_advanced_refs(spec, ctx, issues)
-    _rule_advanced_sampling(spec, ctx, issues)
-    _rule_latent_upscale(spec, ctx, issues)
+    if not skip_h3:
+        _rule_advanced_refs(spec, ctx, issues)
+        _rule_advanced_sampling(spec, ctx, issues)
+        _rule_latent_upscale(spec, ctx, issues)
     _rule_serve(spec, ctx, issues)
     _rule_flags(spec, ctx, issues)
+    if skip_h3 or (str(spec.get("mode") or "") == IDEOGRAM_MODE):
+        _rule_ideogram(spec, ctx, issues)
     return _dedupe(issues)
 
 
@@ -1002,7 +1053,7 @@ def _rule_models(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict
                 "label": "去下载",
                 "route": "#/assets/downloads",
             }
-    if "checkpoint" in requires:
+    if "checkpoint" in requires and ctx.model_family != FAMILY_IDEOGRAM:
         _rule_primary_root_roles(ctx, issues)
         _rule_checkpoint_loadable(spec, ctx, issues)
 
@@ -2657,6 +2708,258 @@ def _rule_serve(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[
     )
 
 
+def _ideogram_size_problem(out: dict[str, Any]) -> str | None:
+    width = 0
+    height = 0
+    try:
+        width = int(out.get("width") or 0)
+        height = int(out.get("height") or 0)
+    except (TypeError, ValueError, OverflowError):
+        width = height = 0
+    if (width <= 0 or height <= 0) and isinstance(out.get("size"), str):
+        match = re.match(r"^\s*(\d+)\s*[xX*]\s*(\d+)\s*$", out["size"])
+        if match:
+            width, height = int(match.group(1)), int(match.group(2))
+    if width <= 0 or height <= 0:
+        return None
+    short, long = sorted((width, height))
+    if short < IDEOGRAM_MIN_SIDE:
+        return f"短边 {short} 小于 {IDEOGRAM_MIN_SIDE}"
+    if long > IDEOGRAM_MAX_SIDE:
+        return f"长边 {long} 超过 {IDEOGRAM_MAX_SIDE}"
+    if width * height > IDEOGRAM_MAX_PIXELS:
+        return f"总像素 {width}x{height} 超过 4096x4096 上限"
+    if long / short > IDEOGRAM_MAX_ASPECT:
+        return f"长宽比 {long}:{short} 超过 6:1"
+    return None
+
+
+def _rule_ideogram(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+    """Rule 36: the Ideogram 4.6 family's own hard limits."""
+    mode = str(spec.get("mode") or "")
+    family = ctx.model_family
+    is_mode = mode == IDEOGRAM_MODE
+    if family != FAMILY_IDEOGRAM and not is_mode:
+        return
+    if family == FAMILY_IDEOGRAM and not is_mode:
+        _add(
+            issues,
+            "V36_FAMILY",
+            36,
+            "block",
+            f"Ideogram checkpoint 只能在 ideogram 模式使用（当前 {mode}）",
+            field="model.checkpoint",
+            hint="把模式切到「Ideogram 4.6 图像」，或在模型卡换回 H3 checkpoint。",
+        )
+        return
+    checkpoint = str((spec.get("model") or {}).get("checkpoint") or "").strip()
+    if is_mode and family != FAMILY_IDEOGRAM and checkpoint:
+        _add(
+            issues,
+            "V36_FAMILY",
+            36,
+            "block",
+            "ideogram 模式需要 Ideogram 4.6 checkpoint",
+            field="model.checkpoint",
+            hint="在模型卡选择 ideogram_4.6_int8_convrot.safetensors（或 bf16 权重）。",
+        )
+    version = _engine_version_text(ctx)
+    if version and version_key(version) < IDEOGRAM_MIN_ENGINE:
+        _add(
+            issues,
+            "V36_ENGINE",
+            36,
+            "block",
+            f"当前引擎 {version} 不支持 Ideogram 4.6（需要 0.5.21+）",
+            field="model.checkpoint",
+            hint="在「设置 → 引擎」升级到 tela 0.6.1（推荐）或 0.5.21+。",
+            fix={"kind": "openSettings", "label": "打开引擎设置", "route": "#/settings/engine"},
+        )
+    elif ctx.capabilities and ctx.capabilities.get("ideogram") is False:
+        _add(
+            issues,
+            "V36_ENGINE",
+            36,
+            "block",
+            "当前引擎没有报告 Ideogram 支持",
+            field="model.checkpoint",
+            hint="在「设置 → 引擎」升级到 tela 0.6.1（推荐）。",
+            fix={"kind": "openSettings", "label": "打开引擎设置", "route": "#/settings/engine"},
+        )
+    sampling = spec.get("sampling") or {}
+    sampler = str(sampling.get("sampler") or "").strip().lower()
+    if sampler != "euler":
+        _add(
+            issues,
+            "V36_SAMPLER",
+            36,
+            "block",
+            f"Ideogram 4.6 只支持 euler 采样器（当前 {sampler or '（空）'}）",
+            field="sampling.sampler",
+            hint="把采样器改为 euler。",
+            fix={"kind": "set", "label": "改用 euler", "value": "euler"},
+        )
+    try:
+        cfg = float(sampling.get("cfg"))
+    except (TypeError, ValueError, OverflowError):
+        cfg = 1.0
+    if math.isfinite(cfg) and abs(cfg - 1.0) > 1e-6:
+        _add(
+            issues,
+            "V36_CFG",
+            36,
+            "block",
+            f"Ideogram 4.6 是 CFG-free 模型，cfg 必须为 1.0（当前 {sampling.get('cfg')}）",
+            field="sampling.cfg",
+            hint="把 cfg 改回 1.0；负面提示词不会被读取。",
+            fix={"kind": "set", "label": "改回 1.0", "value": 1.0},
+        )
+    if str((spec.get("prompt") or {}).get("negative") or "").strip():
+        _add(
+            issues,
+            "V36_NEG_PROMPT",
+            36,
+            "block",
+            "Ideogram 4.6 不读负面提示词",
+            field="prompt.negative",
+            hint="清空负面提示词；把限制条件写进正向提示词。",
+            fix={"kind": "clear", "label": "清空负面提示词", "value": ""},
+        )
+    try:
+        steps = int(sampling.get("steps") or 0)
+    except (TypeError, ValueError, OverflowError):
+        steps = 0
+    if steps < 1:
+        _add(
+            issues,
+            "V36_STEPS",
+            36,
+            "block",
+            "Ideogram 4.6 的 steps 必须 ≥ 1",
+            field="sampling.steps",
+            hint="推荐 12 步。",
+            fix={"kind": "set", "label": "设为 12", "value": 12},
+        )
+    quant = spec.get("quant") or {}
+    dit = str(quant.get("dit") or "").strip().lower()
+    if dit not in IDEOGRAM_ALLOWED_QUANT:
+        _add(
+            issues,
+            "V36_DIT_QUANT",
+            36,
+            "block",
+            f"Ideogram 4.6 的 quant.dit 只能是 int8 或 bf16（当前 {dit}）",
+            field="quant.dit",
+            hint="int8 适合 8–12 GB 显存；bf16 需要 ideogram_4.6_bf16 权重。",
+            fix={"kind": "set", "label": "改用 int8", "value": "int8"},
+        )
+    elif dit == "bf16" and "int8" in Path(checkpoint).name.lower():
+        _add(
+            issues,
+            "V36_DIT_QUANT",
+            36,
+            "block",
+            "INT8 checkpoint 不能用 dit=bf16（引擎会直接拒绝）",
+            field="quant.dit",
+            hint="改用 dit=int8，或换成 ideogram_4.6_bf16.safetensors。",
+            fix={"kind": "set", "label": "改用 int8", "value": "int8"},
+        )
+    refs = [ref for ref in (spec.get("refs") or []) if isinstance(ref, dict)]
+    ref_problems: list[str] = []
+    if len(refs) > IDEOGRAM_MAX_REFS:
+        ref_problems.append(f"最多 {IDEOGRAM_MAX_REFS} 张参考图（当前 {len(refs)} 张）")
+    kinds = sorted(
+        {str(ref.get("kind") or "") for ref in refs if str(ref.get("kind") or "") != "image"}
+    )
+    if kinds:
+        ref_problems.append(f"只接受图片参考（发现 {', '.join(kinds)}）")
+    if any(ref.get("promptOnly") for ref in refs):
+        ref_problems.append("不支持 :prompt 标记")
+    if ref_problems:
+        _add(
+            issues,
+            "V36_REFS",
+            36,
+            "block",
+            "Ideogram 参考图无效：" + "；".join(ref_problems),
+            field="refs",
+            hint="只放 0–3 张图片；编辑时用 first image / second image 之类的自然语言指代。",
+        )
+    out = spec.get("output") or {}
+    try:
+        frames = int(out.get("frames") or 1)
+    except (TypeError, ValueError, OverflowError):
+        frames = 1
+    video_problems: list[tuple[str, str]] = []
+    if frames != 1:
+        video_problems.append(("output.frames", f"frames 必须为 1（当前 {frames}）"))
+    if str((spec.get("audio") or {}).get("mode") or "none") != "none":
+        video_problems.append(("audio.mode", "Ideogram 是图片模式，不生成音频"))
+    if spec.get("firstFrame") or spec.get("lastFrame"):
+        video_problems.append(("firstFrame", "首帧 / 尾帧不适用于 Ideogram"))
+    for key in ("knots", "guidance", "slg"):
+        if str(sampling.get(key) or "").strip():
+            video_problems.append((f"sampling.{key}", f"Ideogram 不支持 {key}"))
+    if spec.get("extend"):
+        video_problems.append(("extend", "Ideogram 不支持 extend 续写"))
+    if spec.get("refmods"):
+        video_problems.append(("refmods", "Ideogram 不支持 RefMod"))
+    if spec.get("dials"):
+        video_problems.append(("dials", "Ideogram 不支持 dials"))
+    if (spec.get("latentUpscale") or {}).get("enabled"):
+        video_problems.append(("latentUpscale.enabled", "Ideogram 不支持 SelfLift"))
+    memory = spec.get("memory") or {}
+    for key in ("windowFrames", "windowOverlap", "windowBlend", "windowRope"):
+        if memory.get(key) not in (None, "", 0):
+            video_problems.append((f"memory.{key}", "Ideogram 不支持长视频分窗"))
+            break
+    for field, message in video_problems:
+        _add(
+            issues,
+            "V36_VIDEO",
+            36,
+            "block",
+            message,
+            field=field,
+            hint="Ideogram 是单帧图片模式：清空这些视频字段，或切回对应视频模式。",
+        )
+    size_problem = _ideogram_size_problem(out)
+    if size_problem:
+        _add(
+            issues,
+            "V36_SIZE",
+            36,
+            "block",
+            f"Ideogram 尺寸超出范围：{size_problem}",
+            field="output.size",
+            hint="短边 ≥ 256、长边 ≤ 8192、总像素 ≤ 4096x4096、长宽比 ≤ 6:1；推荐 12 MP 以内。",
+        )
+    name = str(out.get("name") or "").strip()
+    suffix = Path(name).suffix.lower() if name else ""
+    if suffix and suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        _add(
+            issues,
+            "V36_OUTPUT",
+            36,
+            "block",
+            f"Ideogram 输出必须是图片（.png/.jpg/.jpeg/.webp），当前后缀是 {suffix}",
+            field="output.name",
+            hint="把输出文件名后缀改成 .png，或清空名字让应用自动生成。",
+            fix={"kind": "clear", "label": "清空输出名", "value": ""},
+        )
+    if str(out.get("format") or "png").lower() != "png":
+        _add(
+            issues,
+            "V36_OUTPUT",
+            36,
+            "block",
+            "Ideogram 输出格式必须是 png",
+            field="output.format",
+            hint="把输出格式改回 png。",
+            fix={"kind": "set", "label": "改用 png", "value": "png"},
+        )
+
+
 def _rule_flags(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
     if not ctx.capabilities:
         return
@@ -2664,6 +2967,10 @@ def _rule_flags(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[
     if not flags:
         return
     allowed = flags | {"--checkpoint"} | set(ctx.extra_allowed_flags)
+    if ctx.model_family == FAMILY_IDEOGRAM:
+        # tela accepts --snapback for ideogram4 but does not list it in
+        # `render --help`; flag probing cannot discover it.
+        allowed |= {"--snapback"}
     try:
         args = build_args(
             spec,

@@ -1854,3 +1854,167 @@ def test_blank_prompt_is_ignored_by_promptless_modes(mode: str) -> None:
 def test_filled_prompt_never_trips_rule_35() -> None:
     spec = _spec({"mode": "t2v", "prompt": {"text": "a cat"}})
     assert "V35_PROMPT_REQUIRED" not in _codes(validate_spec(spec))
+
+
+def _ideogram(**raw) -> dict:
+    base = {
+        "mode": "ideogram",
+        "model": {"checkpoint": "D:/models/ideogram_4.6_int8_convrot.safetensors"},
+        "prompt": {"text": "A red ball on a wooden table"},
+        "sampling": {"sampler": "euler", "steps": 12, "cfg": 1.0},
+        "quant": {"dit": "int8", "text": "int8"},
+    }
+    base.update(raw)
+    spec, _issues = prepare_spec(base)
+    return spec
+
+
+def test_ideogram_defaults_have_no_v36_issue() -> None:
+    issues = validate_spec(_ideogram(), ValidationContext(engine_version="0.6.1"))
+    assert not [issue for issue in issues if issue["code"].startswith("V36_")]
+
+
+def test_ideogram_rejects_h3_only_sampling_and_prompt_fields() -> None:
+    spec = _ideogram(
+        sampling={"sampler": "dpmpp_2m", "steps": 12, "cfg": 4.0},
+        prompt={"text": "A cat", "negative": "blurry"},
+    )
+    spec["sampling"]["sampler"] = "dpmpp_2m"
+    spec["sampling"]["cfg"] = 4.0
+    spec["prompt"]["negative"] = "blurry"
+    codes = _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1")))
+    assert {"V36_SAMPLER", "V36_CFG", "V36_NEG_PROMPT"} <= codes
+    # H3-only warnings (negative prompt at cfg<=1, six-section prompt) are not
+    # duplicated for the image family.
+    assert "V12_NEG_CFG" not in codes
+    assert "V19_PICTURE_RANGE" not in codes
+
+
+def test_ideogram_refs_are_images_and_capped_at_three() -> None:
+    refs = [{"kind": "image", "path": f"D:/refs/{i}.png"} for i in range(3)]
+    refs.append({"kind": "image", "path": "D:/refs/4.png"})
+    refs.append({"kind": "video", "path": "D:/refs/a.mp4"})
+    spec = _ideogram(refs=refs)
+    issues = validate_spec(spec, ValidationContext(engine_version="0.6.1"))
+    issue = _issue(issues, "V36_REFS")
+    assert "最多 3 张" in issue["message"]
+    assert "video" in issue["message"]
+
+
+def test_ideogram_rejects_video_fields_left_over_from_another_mode() -> None:
+    spec = _ideogram(
+        firstFrame="D:/frames/a.png",
+        extend=[{"path": "D:/x.mp4", "frames": 39, "at": -1, "noAudio": False, "soft": False}],
+        refmods=[{"ref": "dama"}],
+        sampling={"sampler": "euler", "steps": 12, "cfg": 1.0, "knots": "1,2", "guidance": "2.5"},
+    )
+    spec["audio"] = {"mode": "generate", "path": ""}
+    spec["latentUpscale"]["enabled"] = True
+    spec["latentUpscale"]["model"] = "up.safetensors"
+    issues = validate_spec(spec, ValidationContext(engine_version="0.6.1"))
+    codes = _codes(issues)
+    assert "V36_VIDEO" in codes
+    assert "V06_FIRSTLAST_REF_CONFLICT" not in codes
+    assert "V30_" not in {code[:4] for code in codes}
+
+
+def test_ideogram_size_bounds() -> None:
+    spec = _ideogram(output={"aspect": "16:9", "megapixels": 16.82, "frames": 1})
+    issue = _issue(
+        validate_spec(spec, ValidationContext(engine_version="0.6.1")),
+        "V36_SIZE",
+    )
+    assert "4096" in issue["message"]
+
+    tiny = _ideogram(output={"width": 128, "height": 256, "frames": 1})
+    tiny["output"].pop("aspect", None)
+    tiny["output"].pop("megapixels", None)
+    assert "V36_SIZE" in _codes(validate_spec(tiny, ValidationContext(engine_version="0.6.1")))
+
+    wide = _ideogram(output={"width": 8192, "height": 1024, "frames": 1})
+    wide["output"].pop("aspect", None)
+    wide["output"].pop("megapixels", None)
+    assert "V36_SIZE" in _codes(validate_spec(wide, ValidationContext(engine_version="0.6.1")))
+
+
+def test_ideogram_engine_gate_and_family_mismatch() -> None:
+    old = validate_spec(_ideogram(), ValidationContext(engine_version="0.5.20"))
+    assert "V36_ENGINE" in _codes(old)
+
+    h3 = _ideogram(model={"checkpoint": "D:/models/minimax_h3_int4.safetensors"})
+    assert "V36_FAMILY" in _codes(validate_spec(h3, ValidationContext(engine_version="0.6.1")))
+
+    # An Ideogram checkpoint in a video mode is also a family mismatch.
+    video = prepare_spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "D:/models/ideogram_4.6_int8_convrot.safetensors"},
+        }
+    )[0]
+    assert "V36_FAMILY" in _codes(validate_spec(video, ValidationContext(engine_version="0.6.1")))
+
+
+def test_ideogram_quant_and_output_rules() -> None:
+    spec = _ideogram(quant={"dit": "w4a8", "text": "int8"})
+    assert "V36_DIT_QUANT" in _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1")))
+
+    bf16 = _ideogram(quant={"dit": "bf16", "text": "int8"})
+    assert "V36_DIT_QUANT" in _codes(validate_spec(bf16, ValidationContext(engine_version="0.6.1")))
+
+    named = _ideogram(output={"name": "poster.mp4", "frames": 1, "aspect": "1:1", "megapixels": 1.048576})
+    named["output"]["format"] = "png"
+    assert "V36_OUTPUT" in _codes(validate_spec(named, ValidationContext(engine_version="0.6.1")))
+
+
+def test_ideogram_snapback_is_a_supported_flag() -> None:
+    spec = _ideogram(
+        refs=[{"kind": "image", "path": "D:/refs/a.png"}],
+        ideogram={"snapback": "off", "followRefSize": True},
+    )
+    ctx = ValidationContext(
+        engine_version="0.6.1",
+        capabilities={
+            "version": "0.6.1",
+            # A real 0.5.22-like flag list: no --snapback in `render --help`.
+            "flags": [
+                "--checkpoint",
+                "--ref",
+                "--width",
+                "--height",
+                "--prompt",
+                "--steps",
+                "--sampler",
+                "--cfg",
+                "--quant",
+                "--seed",
+                "--name",
+            ],
+        },
+    )
+    assert "V27_FLAG_UNSUPPORTED" not in _codes(validate_spec(spec, ctx))
+
+
+def test_ideogram_is_not_blocked_by_h3_checkpoint_loadable_rules(tmp_path: Path) -> None:
+    """The H3 pruned/unpruned probe and fixed-name lookup must not run for ideogram4."""
+    root = tmp_path / "models"
+    diffusion = root / "diffusion_models"
+    diffusion.mkdir(parents=True)
+    entries = {
+        "model.diffusion_model.embed_image_indicator.weight": {
+            "dtype": "F16",
+            "shape": [1],
+            "data_offsets": [0, 2],
+        },
+        "model.diffusion_model.input_proj.weight": {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]},
+    }
+    header = json.dumps(entries).encode()
+    (diffusion / "ideogram_4.6_int8_convrot.safetensors").write_bytes(
+        struct.pack("<Q", len(header)) + header + b"\0\0"
+    )
+    catalog = scan_models(root)
+    spec = _ideogram(model={"checkpoint": "ideogram_4.6_int8_convrot.safetensors"})
+    codes = _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1", models=catalog)))
+    assert "V22_CHECKPOINT_UNPRUNED_UNSUPPORTED" not in codes
+    assert "V22_CHECKPOINT_UNLOADABLE" not in codes
+    assert "V22_MODEL_NAME_MISMATCH" not in codes
+    assert not [code for code in codes if code.startswith("V36_")]
