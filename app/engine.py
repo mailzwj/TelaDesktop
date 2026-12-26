@@ -628,7 +628,7 @@ class EngineManager:
                 "detail": driver_detail,
             }
         )
-        h3_complete = bool(checkpoints) and has_text_encoder and has_video_vae
+        h3_complete = "h3" in families and bool(checkpoints) and has_text_encoder and has_video_vae
         ideogram_complete = ideogram_ready
         models_ok = h3_complete or ideogram_complete
         # Name every family that has a checkpoint, even when it is not complete,

@@ -794,6 +794,31 @@ def test_doctor_ideogram_rejects_a_missing_text_encoder_component(
     assert models_check["status"] == "warn"
 
 
+def test_doctor_ideogram_only_tree_never_reports_h3_ready(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    """H3 encoders on disk do not make an Ideogram-only checkpoint tree H3."""
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    payload = _ideogram_only_doctor_payload()
+    payload["models"]["text_encoders"].append(
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+    )
+    payload["models"]["vaes"] = [
+        "flux2-vae.safetensors",
+        "minimax_h3_video_vae_fp16.safetensors",
+    ]
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["families"] == ["ideogram4"]
+    assert models["h3Ready"] is False
+    assert models["ideogramReady"] is True
+    models_check = next(check for check in doctor["checks"] if check["id"] == "models")
+    assert models_check["status"] == "ok"
+
+
 def test_doctor_normalizes_and_filters_checkpoint_families(
     manager: EngineManager, tmp_path: Path, monkeypatch
 ) -> None:
