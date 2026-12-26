@@ -375,6 +375,10 @@ def _ideogram_argv(
         value = quant.get(part)
         if value:
             argv.extend(["--quant", f"{part}={value}"])
+    accel = spec.get("accel") or {}
+    _add(argv, "--cuda-graph", accel.get("cudaGraph"))
+    memory = spec.get("memory") or {}
+    _add(argv, "--vram-budget", memory.get("vramBudget"))
     _add(argv, "--seed", out.get("seed"))
     if str(out.get("metadata") or "embed") == "none":
         argv.extend(["--metadata", "none"])

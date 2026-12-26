@@ -1083,3 +1083,13 @@ def test_ideogram_default_output_is_png() -> None:
     spec = _ideogram_spec()
     spec["output"]["name"] = ""
     assert default_output_path(spec, fallback_dir="D:/out").endswith(".png")
+
+
+def test_ideogram_emits_memory_and_accel_budget() -> None:
+    spec = _ideogram_spec(
+        memory={"vramBudget": "12"},
+        accel={"cudaGraph": True},
+    )
+    args = build_args(spec, prompt_path="p.txt", output_path="o.png")
+    assert args[args.index("--vram-budget") + 1] == "12"
+    assert args[args.index("--cuda-graph") + 1] == "on"
