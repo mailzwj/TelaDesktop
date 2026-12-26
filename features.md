@@ -212,7 +212,7 @@ app/
 | C06 | 台词语法辅助 | P1 | **已实现**：`<d>[English] …</d>` 标签计数、描述里出现说话/唱歌却没有台词标签时警告。**未实现**：高亮、语言代码下拉、逐句列表、未闭合标签检查 |
 | C07 | 提示词库 | P1 | **已交付（`0.10.0`；`0.12.2` 重打包补配音模板）**：工作台提示词卡片「提示词库」；片段/整段保存到 `config/prompts/<id>.json`（标题 / 正文 / 标签）、按标题/正文/标签搜索、标签筛选、追加或替换插入当前提示词、导入/导出 JSON；内置 7 条官方模板（H3 三字段/六段式、角色参考、单镜、台词、配音 · 声音层、负面提示词），只读。**不做**：版本历史、云端同步、按模式自动推荐。 |
 | C08 | 负面提示词 | P1 | 仅 `cfg > 1.0` 可用；否则灰显并注明原因 |
-| C09 | 基础参数 | P0 | checkpoint / preset；size 预设 + 自定义（强制 32 倍数、宽高比锁定）；**时长**按模式决定控件——多数模式是 1–15 秒下拉预设，**长视频是手动输入（1–300 秒，默认 30 秒）**；帧数由时长推导并吸附到 `1` 或 `17k+5`（@24fps）；seed（0 / -1 / 自定义 / 随机）；输出路径、格式、命名模板、CRF、pix-fmt |
+| C09 | 基础参数 | P0 | checkpoint / text-encoder（可选，主模型根或 ComfyUI 只读目录；留空自动查找）/ preset；size 预设 + 自定义（强制 32 倍数、宽高比锁定）；**时长**按模式决定控件——多数模式是 1–15 秒下拉预设，**长视频是手动输入（1–300 秒，默认 30 秒）**；帧数由时长推导并吸附到 `1` 或 `17k+5`（@24fps）；seed（0 / -1 / 自定义 / 随机）；输出路径、格式、命名模板、CRF、pix-fmt |
 | C10 | 采样参数 | P0 | sampler（0.5.22 的 10 个：lcm / euler / piflow / res_multistep / res_2s / er_sde / euler_ancestral / dpmpp_2m / dpmpp_2m_sde / dpmpp_3m_sde；下拉按引擎 `--help` 裁剪，旧引擎不显示不支持的值）、steps、cfg、shift（V/A）、knots；按 checkpoint 自动填推荐值；一键"恢复推荐" |
 | C11 | 精度参数 | P0 | 分部件设置 `dit / attn / attn-dense / attn-sparse / vae-video-enc / vae-video-dec / text`；按架构与 checkpoint 过滤非法选项（选中 checkpoint 时按精度自动对齐 `dit`，与文件不一致时校验给 `V22_QUANT_CHECKPOINT_MISMATCH`）；每项附含义与显存影响 |
 | C12 | 加速与缓存 | P1 | `spark`（topk / warmup / min-rows / tau）、`step-cache`（reuse / tea / taylor + thresh）、`cuda-graph`、`ref-cache`、`ref-tokens`、`ref-mask`、`ref-vlm-drop`、`qkv-chunk`、`preload-codecs`、`encode-cache` |

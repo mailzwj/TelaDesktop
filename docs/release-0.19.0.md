@@ -26,18 +26,25 @@
   提示词改为纯文本英文输入（无六段式页签、无 `@` / `<Picture N>`、无 AI 优化与负面提示词）；
   切换模式时清理 H3 残留字段；总览按家族显示就绪与缺失组件；资产页「导入模型文件」新增
   Ideogram gated 权重说明与 Hugging Face 链接（不新增下载条目）。
-- **其它**：RenderSpec 可还原 Ideogram 参数（`snapback` / `followRefSize`）；预估使用 Ideogram
-  权重表（int8 9.0 GB / bf16 18.0 GB）并标注耗时沿用 H3 公式；`minimal` 与 `serve` 的 H3 专用
-  检查点列表隐藏 Ideogram 文件。
+- **可选 text-encoder 选择**：工作台「模型」卡新增 text-encoder 下拉，列出主模型根与 ComfyUI
+  只读目录里的 `text_encoders/`；主根顶层文件用裸名，外部或子目录文件用绝对路径，通过
+  `--text-encoder` 传给引擎；留空则按引擎默认名自动查找。H3 与 Ideogram 都支持，H3 同家族
+  切换模式时保留选择，跨 Ideogram 家族切换时恢复自动。显式选择时文本编码器不再触发固定名
+  V22 检查，模型计划也不再把它列为缺件；引擎能力未声明该参数时控件隐藏，旧引擎 / 手写 spec
+  由 V27 拦截。
+- **其它**：RenderSpec 可还原 Ideogram 参数（`snapback` / `followRefSize`）与显式 text-encoder；
+  预估使用 Ideogram 权重表（int8 9.0 GB / bf16 18.0 GB）并标注耗时沿用 H3 公式；`minimal` 与
+  `serve` 的 H3 专用检查点列表隐藏 Ideogram 文件。
 
 ## 验证
 
-- 后端 `pytest`：**1551 passed**。
+- 后端 `pytest`：**1559 passed**。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build` 通过（1806 modules；`index-J1BpUPpS.js` 990,689 B / `index-CcrQLQF6.css` 136,440 B）。
-- `build.ps1 -Version 0.19.0` 完整流水线通过：前端、PyInstaller、冒烟、NSIS 均成功。
+- `pnpm build` 通过（1806 modules；`index-bpa12HZl.js` 991,504 B / `index-CcrQLQF6.css` 136,440 B）。
+- `build.ps1 -Version 0.19.0` 完整流水线通过（同版本重打包，包含 text-encoder 选择）：前端、
+  PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.19.0`；安装包 FileVersion / ProductVersion 为 `0.19.0`。
-- **未执行真机验收**：本机只有 tela 0.5.22 引擎且没有 Ideogram 权重，未在真实 tela 0.6.1 +
+- **未执行真机验收**：本机应用未激活 tela 0.6.1 引擎且没有 Ideogram 权重，未在真实 tela 0.6.1 +
   gated `ideogram-ai/Ideogram-4.6-dev-Comfy` 权重上跑 T2I / 编辑 / snapback / 64 镜阻断 / V22
   回退与 RenderSpec 还原；上述路径由假引擎、夹具与自动化测试覆盖。
 
@@ -45,7 +52,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.19.0.exe` | 24,151,285 B | `BF337056CB56B7B0D08AE0C5D8146169332984DE05534BC0AE860A5E78F7FEA4` |
+| `dist\TelaDesktop-Setup-0.19.0.exe` | 24,147,476 B | `B9FDFC32AE003DDAF188B1092E4BB28D84E374EDDB6FECE9638C23540CA502C5` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.19.0.exe`（SHA256 相同）。
 安装包未内置 tela 引擎与任何模型。

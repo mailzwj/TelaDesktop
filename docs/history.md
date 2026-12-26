@@ -52,16 +52,24 @@
 > `Overview` 按家族 ready 字段显示就绪与缺失组件；`ModelFiles` 增加 gated 权重说明与 Hugging
 > Face 链接（不新增下载条目）。
 >
+> text-encoder 选择（同版本重打包）：`app/spec.py` 的 `model.textEncoder`（默认空 = 自动查找），
+> 工作台「模型」卡新增下拉，列出主模型根与 ComfyUI 只读目录的 `text_encoders/`；主根顶层用裸名、
+> 外部或子目录用绝对路径，`app/command.py` 以 `--text-encoder` 传给引擎（H3 与 Ideogram 均支持），
+> `app/renderspec.py` 可还原该选项；`app/models.py` 校验所选文件存在，`app/modelplan.py` 不再把
+> H3 文本编码器列为缺件，`app/validate.py` 在显式选择时跳过文本编码器的固定名 V22 检查（VAE 仍
+> 按固定名检查）；前端按能力 `flags` 是否含 `--text-encoder` 决定显示该控件，H3 同家族切换保留
+> 选择、跨 Ideogram 家族切换恢复自动。
+>
 > 文档同步：`AGENTS.md`、`docs/usage.md`、`docs/api.md`、`README.md` 更新规则数 36、模式数 17、
 > 推荐引擎 0.6.1 与 Ideogram 说明；`docs/release-0.19.0.md` 记录本版要点。
 >
-> 验证：`pytest` **1551 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，
-> `index-J1BpUPpS.js` 990,689 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0`
+> 验证：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，
+> `index-bpa12HZl.js` 991,504 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0`
 > 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；冒烟 `/api/health` 为 `version 0.19.0`；
-> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,151,285 B，SHA256
-> `BF337056CB56B7B0D08AE0C5D8146169332984DE05534BC0AE860A5E78F7FEA4`，并同步到
+> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,147,476 B，SHA256
+> `B9FDFC32AE003DDAF188B1092E4BB28D84E374EDDB6FECE9638C23540CA502C5`，并同步到
 > `F:\TelaStudio-发布`（同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上做真机验收**
-> （本机只有 0.5.22 引擎且无 Ideogram 权重）；真实渲染、64 镜阻断、V22 回退与 RenderSpec
+> （本机应用未激活 0.6.1 引擎且无 Ideogram 权重）；真实渲染、64 镜阻断、V22 回退与 RenderSpec
 > 还原需在有 0.6.1 与权重的机器上复核。
 
 ## 0.18.2 使用教程（视频教程二维码）（2026-12-26）
