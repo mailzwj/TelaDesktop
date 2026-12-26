@@ -216,10 +216,14 @@ function usePreviewCanvas(src: string) {
  */
 function PreviewCard({ job }: { job: Job }) {
   const preview = job.preview;
+  // tela 0.6.1's Ideogram 4.6 pipeline emits step progress but no preview
+  // pixels; hide the card for that family instead of showing a dead/blank
+  // sampling preview. H3 previews (including stills) remain enabled.
+  const unsupported = job.mode === "ideogram";
   // Hooks must run unconditionally: compute the URL before the early return.
-  const src = preview ? api.jobPreviewUrl(job.id, preview.seq) : "";
+  const src = !unsupported && preview ? api.jobPreviewUrl(job.id, preview.seq) : "";
   const canvasRef = usePreviewCanvas(src);
-  if (!preview) return null;
+  if (unsupported || !preview) return null;
   if (job.status !== "running" && job.status !== "failed" && job.status !== "cancelled") return null;
   const live = preview.source === "taeh3";
   const linear = preview.source === "linear";

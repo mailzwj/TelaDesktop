@@ -236,7 +236,7 @@ app/
 | C30 | 会话恢复 | P1 | 关闭时保存草稿与队列；重启后未完成任务标记"中断"并可重跑 |
 | C31 | 内置示例工程 | P1 | 官方 canonical 场景（La Dama `crush`、`night car` 等）作为示例配方；素材按许可提示单独下载 |
 | C32 | 配方（Recipe）管理 | P1 | 整套参数保存/命名/分类/导入导出；内置推荐配方（角色替换、15s 语音、16MP 静图、6GB 流式、长视频 warmup） |
-| C33 | Ideogram 4.6 图像 | P0 | **已交付（`0.19.0`）**：单一 `ideogram` 模式（0 张参考图 = 文生图、1–3 张图片参考 = 编辑，单帧 PNG）；`snapback auto/on/off`、`followRefSize`、`euler` / 12 步 / CFG 1.0（CFG-free，无负面提示词）、`quant.dit` 仅 `int8` / `bf16`；参考图最多 3 张且只接受图片；尺寸边界短边 ≥256 / 长边 ≤8192 / 总像素 ≤4096² / 长宽比 ≤6:1；自然语言英文提示词，不显示六段式 / `@` / AI 优化；模型为 gated Hugging Face 手动下载；规则 36（`V36_*`）；`CAPABILITY_PROBE_VERSION=5`；tela 0.6.1 起 H3 故事板 `--shots` 上限 64 镜。 |
+| C33 | Ideogram 4.6 图像 | P0 | **已交付（`0.19.0`）**：单一 `ideogram` 模式（0 张参考图 = 文生图、1–3 张图片参考 = 编辑，单帧 PNG）；`snapback auto/on/off`、`followRefSize`、`euler` / 12 步 / CFG 1.0（CFG-free，无负面提示词）、`quant.dit` 仅 `int8` / `bf16`；参考图最多 3 张且只接受图片；尺寸边界短边 ≥256 / 长边 ≤8192 / 总像素 ≤4096² / 长宽比 ≤6:1；自然语言英文提示词，不显示六段式 / `@` / AI 优化；模型为 gated Hugging Face 手动下载；规则 36（`V36_*`）；`CAPABILITY_PROBE_VERSION=5`；tela 0.6.1 起 H3 故事板 `--shots` 上限 64 镜；Ideogram 任务不显示采样预览卡（引擎只报步数、不输出预览帧）。 |
 
 ### D. 队列与批量
 

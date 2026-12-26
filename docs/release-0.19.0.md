@@ -32,6 +32,9 @@
   切换模式时保留选择，跨 Ideogram 家族切换时恢复自动。显式选择时文本编码器不再触发固定名
   V22 检查，模型计划也不再把它列为缺件；引擎能力未声明该参数时控件隐藏，旧引擎 / 手写 spec
   由 V27 拦截。
+- **Ideogram 预览区块隐藏**：tela 0.6.1 的 Ideogram 4.6 pipeline 只发步数进度、不发预览像素，
+  因此任务详情不再为 `ideogram` 任务显示采样预览卡（H3 视频 / 静图预览保持不变），避免空白
+  或静止的预览区造成“功能坏了”的误解。
 - **其它**：RenderSpec 可还原 Ideogram 参数（`snapback` / `followRefSize`）与显式 text-encoder；
   预估使用 Ideogram 权重表（int8 9.0 GB / bf16 18.0 GB）并标注耗时沿用 H3 公式；`minimal` 与
   `serve` 的 H3 专用检查点列表隐藏 Ideogram 文件。
@@ -40,7 +43,7 @@
 
 - 后端 `pytest`：**1559 passed**。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build` 通过（1806 modules；`index-bpa12HZl.js` 991,504 B / `index-CcrQLQF6.css` 136,440 B）。
+- `pnpm build` 通过（1806 modules；`index-C3egrzHQ.js` 991,533 B / `index-CcrQLQF6.css` 136,440 B）。
 - `build.ps1 -Version 0.19.0` 完整流水线通过（同版本重打包，包含 text-encoder 选择）：前端、
   PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.19.0`；安装包 FileVersion / ProductVersion 为 `0.19.0`。
@@ -52,7 +55,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.19.0.exe` | 24,147,476 B | `B9FDFC32AE003DDAF188B1092E4BB28D84E374EDDB6FECE9638C23540CA502C5` |
+| `dist\TelaDesktop-Setup-0.19.0.exe` | 24,148,606 B | `8F074A9AACC890EF9AEC83D5053007E25F98DD4F9726DAFA4D607AF730672ACD` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.19.0.exe`（SHA256 相同）。
 安装包未内置 tela 引擎与任何模型。

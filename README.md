@@ -574,8 +574,8 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
   `int8` / `bf16`）；模型扫描、doctor 与能力探测识别 `ideogram4` 家族；规则 36（`V36_*`）与
   Ideogram 专用命令白名单；推荐引擎基线升到 tela 0.6.1（`ideogram` 从 0.5.21 起可用），
   0.6.1 起 H3 故事板 `--shots` 上限 64 镜、模型根固定名问题降为 warn 并提示 `COMFYUI_MODELS` /
-  Hugging Face 缓存回退；资产页新增 gated 权重手动下载指引。未在真实 tela 0.6.1 与 Ideogram
-  权重上做真机验收。
+  Hugging Face 缓存回退；资产页新增 gated 权重手动下载指引；Ideogram 任务隐藏引擎尚不支持
+  逐采样图预览的「采样预览」卡。未在真实 tela 0.6.1 与 Ideogram 权重上做真机验收。
 - **0.18.2** —— 侧栏「设置」下方新增「使用教程」（`#/tutorials`）：按 `resources/tutorials/manifest.json`
   的顺序展示 8 集视频教程二维码，点击放大扫码，或用系统浏览器打开抖音链接；二维码通过需要登录的
   `GET /api/tutorials/{id}/qr` 提供，源文件随安装包分发。分镜生成期间切换页面不再丢失任务

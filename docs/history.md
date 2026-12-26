@@ -60,14 +60,20 @@
 > 按固定名检查）；前端按能力 `flags` 是否含 `--text-encoder` 决定显示该控件，H3 同家族切换保留
 > 选择、跨 Ideogram 家族切换恢复自动。
 >
+> Ideogram 预览卡隐藏（同版本重打包）：tela 0.6.1 的 Ideogram 4.6 pipeline 只发 `STEP_X0` 进度、
+> 不提供 `denoised` / `decoded_rgb`，且其 Flux.2 32 通道 latent 不在现有 H3 24 通道预览投影的
+> 适用范围；`web/src/components/queue/JobDetail.tsx` 的 `PreviewCard` 对 `job.mode === "ideogram"`
+> 直接隐藏，并避免为隐藏卡片继续请求预览帧。H3 视频与静图的采样预览不受影响；真实 engine
+> 若以后为 Ideogram 输出预览帧，需要同时移除这个隐藏分支。
+>
 > 文档同步：`AGENTS.md`、`docs/usage.md`、`docs/api.md`、`README.md` 更新规则数 36、模式数 17、
 > 推荐引擎 0.6.1 与 Ideogram 说明；`docs/release-0.19.0.md` 记录本版要点。
 >
 > 验证：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，
-> `index-bpa12HZl.js` 991,504 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0`
+> `index-C3egrzHQ.js` 991,533 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0`
 > 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；冒烟 `/api/health` 为 `version 0.19.0`；
-> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,147,476 B，SHA256
-> `B9FDFC32AE003DDAF188B1092E4BB28D84E374EDDB6FECE9638C23540CA502C5`，并同步到
+> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,148,606 B，SHA256
+> `8F074A9AACC890EF9AEC83D5053007E25F98DD4F9726DAFA4D607AF730672ACD`，并同步到
 > `F:\TelaStudio-发布`（同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上做真机验收**
 > （本机应用未激活 0.6.1 引擎且无 Ideogram 权重）；真实渲染、64 镜阻断、V22 回退与 RenderSpec
 > 还原需在有 0.6.1 与权重的机器上复核。
