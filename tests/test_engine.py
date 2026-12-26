@@ -697,4 +697,152 @@ def test_doctor_accepts_ideogram_only_model_tree(
     assert models["videoVaeDec"] is False
     models_check = next(check for check in doctor["checks"] if check["id"] == "models")
     assert models_check["status"] == "ok"
+    assert "Ideogram 4.6" in models_check["detail"]
+    assert "视频 VAE" not in models_check["detail"]
     assert not any(issue["code"] == "MODELS_MISSING" for issue in doctor["issues"])
+
+
+def _ideogram_only_doctor_payload() -> dict:
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.6.1.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["models"]["checkpoints"] = [
+        {
+            "name": "ideogram_4.6_int8_convrot.safetensors",
+            "family": "ideogram4",
+            "bytes": 9663676416,
+            "capabilities": {"audio": False, "image": True, "video": False},
+        }
+    ]
+    payload["models"]["text_encoders"] = ["qwen3vl_8b_int8_convrot.safetensors"]
+    payload["models"]["vaes"] = ["flux2-vae.safetensors"]
+    return payload
+
+
+def test_doctor_names_ideogram_when_flux2_vae_missing(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    payload = _ideogram_only_doctor_payload()
+    payload["models"]["vaes"] = []
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["ideogramReady"] is False
+    assert models["h3Ready"] is False
+    models_check = next(check for check in doctor["checks"] if check["id"] == "models")
+    assert models_check["status"] == "warn"
+    # The present Ideogram family must be named even though the tree is incomplete.
+    assert "Ideogram 4.6" in models_check["detail"]
+    assert "视频 VAE" not in models_check["detail"]
+    assert any(issue["code"] == "MODELS_MISSING" for issue in doctor["issues"])
+
+
+def test_doctor_falls_back_to_the_filename_for_an_ideogram_family(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    payload = _ideogram_only_doctor_payload()
+    for item in payload["models"]["checkpoints"]:
+        item.pop("family", None)
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["checkpointFamilies"] == {
+        "ideogram_4.6_int8_convrot.safetensors": "ideogram4"
+    }
+    assert models["families"] == ["ideogram4"]
+    assert "h3" not in models["families"]
+    assert models["ideogramReady"] is True
+    assert models["h3Ready"] is False
+
+
+def test_doctor_ideogram_needs_the_qwen3vl_8b_text_encoder(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    payload = _ideogram_only_doctor_payload()
+    payload["models"]["text_encoders"] = ["qwen3vl_32b_minimax_h3_int8_convrot.safetensors"]
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["families"] == ["ideogram4"]
+    assert models["ideogramReady"] is False
+    models_check = next(check for check in doctor["checks"] if check["id"] == "models")
+    assert models_check["status"] == "warn"
+
+
+def test_doctor_ideogram_rejects_a_missing_text_encoder_component(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    payload = _ideogram_only_doctor_payload()
+    payload["models"]["missing_components"] = ["text_encoder"]
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["ideogramReady"] is False
+    assert models["h3Ready"] is False
+    models_check = next(check for check in doctor["checks"] if check["id"] == "models")
+    assert models_check["status"] == "warn"
+
+
+def test_doctor_normalizes_and_filters_checkpoint_families(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    payload = _ideogram_only_doctor_payload()
+    payload["models"]["checkpoints"] = [
+        {
+            "name": "ideogram_4.6_int8_convrot.safetensors",
+            "family": " Ideogram4 ",
+            "bytes": 9663676416,
+            "capabilities": {"audio": False, "image": True, "video": False},
+        },
+        {
+            "name": "future_model.safetensors",
+            "family": "Future",
+            "bytes": 1,
+            "capabilities": {"audio": False, "image": True, "video": False},
+        },
+    ]
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["checkpointFamilies"] == {
+        "ideogram_4.6_int8_convrot.safetensors": "ideogram4",
+        "future_model.safetensors": "future",
+    }
+    # Unknown families are not advertised as renderable, and never count as H3.
+    assert models["families"] == ["ideogram4"]
+    assert "h3" not in models["families"]
+    assert models["ideogramReady"] is True
+
+
+def test_cached_capabilities_backfills_the_derived_fields(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    cache_dir = tmp_path / "capabilities"
+    cache_dir.mkdir()
+    (cache_dir / "0.6.1.json").write_text(
+        json.dumps({"version": "0.6.1", "probeVersion": 4, "flags": [], "subcommands": []}),
+        encoding="utf-8",
+    )
+
+    cached = manager.cached_capabilities("0.6.1")
+
+    assert cached is not None
+    assert cached["probeVersion"] == 4
+    assert cached["ideogram"] is True
+    assert cached["modelFamilies"] == ["h3", "ideogram4"]
+    assert cached["storyboardMaxShots"] == 64

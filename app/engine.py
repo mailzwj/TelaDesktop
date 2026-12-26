@@ -390,7 +390,16 @@ class EngineManager:
         if not version:
             return None
         data = read_json(self._cap_path(version), None)
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        # The server reads this path directly; an old cache that predates these
+        # fields must still expose them without forcing a fresh probe.
+        data.setdefault("ideogram", version_key(version) >= (0, 5, 21))
+        data.setdefault(
+            "modelFamilies", ["h3", "ideogram4"] if version_key(version) >= (0, 5, 21) else ["h3"]
+        )
+        data.setdefault("storyboardMaxShots", storyboard_max_shots(version))
+        return data
 
     def capabilities(self, version: str | None = None, refresh: bool = False) -> dict[str, Any]:
         version = version or self.active_version()
@@ -549,7 +558,7 @@ class EngineManager:
             or bool(h3_video_vaes)
         ) and not missing_video_vae
         checkpoint_families = {
-            str(item.get("name") or ""): str(item.get("family") or "")
+            str(item.get("name") or ""): str(item.get("family") or "").strip().lower()
             for item in raw_checkpoints
             if isinstance(item, dict) and str(item.get("name") or "")
         }
@@ -557,8 +566,15 @@ class EngineManager:
         for name in checkpoints:
             if not checkpoint_families.get(name):
                 checkpoint_families[name] = "ideogram4" if "ideogram" in name.lower() else "h3"
+        # Only advertise the render families this app can drive, so a future
+        # engine family can never make the tree look like H3.
+        known_families = {"h3", "ideogram4"}
         families = sorted(
-            {checkpoint_families[name] for name in checkpoints if checkpoint_families.get(name)}
+            {
+                checkpoint_families[name]
+                for name in checkpoints
+                if checkpoint_families.get(name) in known_families
+            }
         )
         text_encoder_names = [str(name) for name in (models.get("text_encoders") or [])]
         vae_names = [str(name) for name in vaes]
@@ -615,17 +631,21 @@ class EngineManager:
         h3_complete = bool(checkpoints) and has_text_encoder and has_video_vae
         ideogram_complete = ideogram_ready
         models_ok = h3_complete or ideogram_complete
-        family_bits = []
-        if h3_complete:
-            family_bits.append("H3")
-        if ideogram_complete:
-            family_bits.append("Ideogram 4.6")
+        # Name every family that has a checkpoint, even when it is not complete,
+        # so a warning still tells the user which model line is on disk.
+        family_bits = [
+            label
+            for family, label in (("h3", "H3"), ("ideogram4", "Ideogram 4.6"))
+            if family in families
+        ]
         models_detail = (
             f"{len(checkpoints)} 个 DiT"
             + (f"（{' / '.join(family_bits)}）" if family_bits else "")
             + f" · 文本编码器 {'有' if has_text_encoder else '缺失'}"
-            + f" · 视频 VAE {'有' if has_video_vae else '缺失'}"
         )
+        # Ideogram has no H3 video VAE; only H3 trees can be missing it.
+        if "h3" in families:
+            models_detail += f" · 视频 VAE {'有' if has_video_vae else '缺失'}"
         checks.append(
             {
                 "id": "models",
