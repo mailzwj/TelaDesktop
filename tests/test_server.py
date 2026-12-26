@@ -1469,6 +1469,17 @@ def test_ideogram_only_catalog_is_ready(app_env) -> None:
     assert state["h3Ready"] is False
     assert state["families"] == ["ideogram4"]
 
+    boot = client.get("/api/bootstrap").json()["doctor"]
+    lead = next(check for check in boot["checks"] if check["id"] == "models")
+    assert "Qwen3-VL-8B" in lead["detail"]
+    assert "Flux.2 VAE" in lead["detail"]
+    models = boot["models"]
+    assert models["families"] == ["ideogram4"]
+    assert models["h3Ready"] is False
+    assert models["ideogramReady"] is True
+    assert models["ideogramText"] is True
+    assert models["ideogramVae"] is True
+
 
 def test_ideogram_catalog_without_flux2_vae_is_not_ready(app_env) -> None:
     client, ctx, tmp_path = app_env
@@ -1503,6 +1514,12 @@ def test_ideogram_catalog_without_flux2_vae_is_not_ready(app_env) -> None:
     assert state["ideogramReady"] is False
     assert state["ready"] is False
 
+    boot = client.get("/api/bootstrap").json()["doctor"]
+    lead = next(check for check in boot["checks"] if check["id"] == "models")
+    assert "Flux.2 VAE" in lead["detail"]
+    assert "尚未在模型根中找到 DiT / 文本编码器" not in lead["detail"]
+    assert boot["models"]["ideogramVae"] is False
+
 
 def test_storyboard_limits_follow_the_active_engine(app_env, fake_probe) -> None:
     client, ctx, tmp_path = app_env
@@ -1515,9 +1532,6 @@ def test_storyboard_limits_follow_the_active_engine(app_env, fake_probe) -> None
 
 
 def test_serve_options_hide_ideogram_checkpoints(app_env, tmp_path: Path) -> None:
-    import json
-    import struct
-
     client, ctx, _tmp = app_env
     client.get("/")
     root = tmp_path / "models"
@@ -1538,8 +1552,21 @@ def test_serve_options_hide_ideogram_checkpoints(app_env, tmp_path: Path) -> Non
     (root / "diffusion_models" / "ideogram_4.6_int8_convrot.safetensors").write_bytes(
         struct.pack("<Q", len(header)) + header + b"\0\0"
     )
+    h3_header = json.dumps(
+        {
+            "model.diffusion_model.adaln_t_table": {
+                "dtype": "F16",
+                "shape": [1],
+                "data_offsets": [0, 2],
+            }
+        }
+    ).encode()
+    (root / "diffusion_models" / "h3.safetensors").write_bytes(
+        struct.pack("<Q", len(h3_header)) + h3_header + b"\0\0"
+    )
     ctx.settings.update({"paths": {"models": str(root)}})
 
     names = [item["name"] for item in client.get("/api/serve").json()["options"]["checkpoints"]]
     assert "ideogram_4.6_int8_convrot.safetensors" not in names
+    assert names == ["h3.safetensors"]
 

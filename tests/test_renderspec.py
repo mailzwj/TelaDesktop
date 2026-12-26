@@ -248,3 +248,39 @@ def test_to_app_spec_ideogram_follows_the_reference_size() -> None:
 
     assert spec["mode"] == "ideogram"
     assert spec["ideogram"] == {"snapback": "on", "followRefSize": True}
+
+
+def test_to_app_spec_detects_ideogram_from_the_checkpoint_alone() -> None:
+    raw = {
+        "prompt": "A red ball on a wooden table",
+        "frames": 1,
+        "width": 1024,
+        "height": 1024,
+        "options": [
+            "checkpoint=D:\\models\\ideogram_4.6_int8_convrot.safetensors",
+            "steps=12",
+            "sampler=euler",
+        ],
+    }
+    spec, _issues = renderspec.to_app_spec(raw)
+
+    assert spec["mode"] == "ideogram"
+    assert spec["ideogram"] == {"snapback": "auto", "followRefSize": False}
+
+
+def test_to_app_spec_keeps_h3_single_frame_as_an_image_mode() -> None:
+    raw = {
+        "prompt": "A red ball on a wooden table",
+        "frames": 1,
+        "width": 1024,
+        "height": 1024,
+        "options": [
+            "checkpoint=D:\\models\\minimax_h3_singularity_int8.safetensors",
+            "steps=25",
+            "sampler=euler",
+        ],
+    }
+    spec, _issues = renderspec.to_app_spec(raw)
+
+    assert spec["mode"] == "image-4-8mp"
+    assert "ideogram" not in spec

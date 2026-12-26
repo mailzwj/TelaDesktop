@@ -760,6 +760,12 @@ def _models_check_merged(
     )
     if "h3" in families:
         detail += f"Video VAE {'就绪' if catalog_state.get('vae') else '缺失'} · "
+    if "ideogram4" in families:
+        detail += (
+            f"Qwen3-VL-8B 文本编码器 "
+            f"{'就绪' if catalog_state.get('ideogramText') else '缺失'} · "
+            f"Flux.2 VAE {'就绪' if catalog_state.get('ideogramVae') else '缺失'} · "
+        )
     detail += f"扫描根 {catalog_state.get('root') or '—'}"
     if len(roots) > 1:
         detail += f"（另合并 {len(roots) - 1} 个只读目录，角色文件仍只从扫描根读取）"
@@ -767,15 +773,36 @@ def _models_check_merged(
         # doctor resolves models from its own cwd; say so when it disagrees
         # instead of letting the two pages contradict each other.
         if not doctor_ready:
-            detail += "（doctor 使用的工作目录与 TELA_MODELS 不同）"
+            detail += "（doctor 判定不同：模型目录不同或存在缺失组件）"
         merged.append({"id": MODEL_CHECK_ID, "label": "模型文件", "status": "ok", "detail": detail})
     else:
+        has_ideogram = "ideogram4" in families
+        missing: list[str] = []
+        if int(catalog_state.get("diffusionCopies") or 0) == 0:
+            missing.append("DiT")
+        if not catalog_state.get("textEncoder"):
+            missing.append("文本编码器")
+        if has_ideogram and not catalog_state.get("ideogramText"):
+            # With an Ideogram checkpoint present, name the encoder the engine
+            # actually opens; if the generic encoder is missing too, the
+            # specific label replaces it instead of listing both.
+            if "文本编码器" in missing:
+                missing[-1] = "Qwen3-VL-8B 文本编码器"
+            else:
+                missing.append("Qwen3-VL-8B 文本编码器")
+        if has_ideogram and not catalog_state.get("ideogramVae"):
+            missing.append("Flux.2 VAE")
+        prefix = (
+            f"尚未在模型根中找到 {' / '.join(missing)} · "
+            if missing
+            else "模型文件尚未就绪 · "
+        )
         merged.append(
             {
                 "id": MODEL_CHECK_ID,
                 "label": "模型文件",
                 "status": "warn" if doctor_ready else "error",
-                "detail": "尚未在模型根中找到 DiT / 文本编码器 · " + detail,
+                "detail": prefix + detail,
             }
         )
     for check in checks:
@@ -813,6 +840,8 @@ def _with_models_check(doctor: dict[str, Any], catalog_state: dict[str, Any]) ->
         "families": list(catalog_state.get("families") or []),
         "h3Ready": bool(catalog_state.get("h3Ready")),
         "ideogramReady": bool(catalog_state.get("ideogramReady")),
+        "ideogramText": bool(catalog_state.get("ideogramText")),
+        "ideogramVae": bool(catalog_state.get("ideogramVae")),
     }
 
     if "h3Ready" in doctor_models or "ideogramReady" in doctor_models:
@@ -1411,6 +1440,8 @@ class AppContext:
             "families": families,
             "h3Ready": h3_ready,
             "ideogramReady": ideogram_ready,
+            "ideogramText": ideogram_text,
+            "ideogramVae": ideogram_vae,
             "ready": h3_ready or ideogram_ready,
             "source": "catalog",
         }
@@ -1968,6 +1999,11 @@ def create_app(ctx: AppContext) -> FastAPI:
                     "videoVae": bool(models_state.get("vae")),
                     "ready": bool(models_state.get("ready")),
                     "source": "catalog",
+                    "families": list(models_state.get("families") or []),
+                    "h3Ready": bool(models_state.get("h3Ready")),
+                    "ideogramReady": bool(models_state.get("ideogramReady")),
+                    "ideogramText": bool(models_state.get("ideogramText")),
+                    "ideogramVae": bool(models_state.get("ideogramVae")),
                 },
             },
             "firstRun": not bool(ui.get("onboarded")),

@@ -123,6 +123,8 @@ def estimate_job(
         )
         notes.append("SelfLift 省时间不省显存，峰值按目标分辨率估算")
     if is_ideogram:
+        if precision not in _IDEOGRAM_WEIGHT_GB:
+            notes.append("未知 Ideogram 量化档位，按 int8 估算")
         notes.append(
             "Ideogram 4.6 权重按 DiT 计（另需 Qwen3-VL-8B 文本编码器与 Flux.2 VAE）；"
             "耗时沿用 H3 公式，仅供参考"
