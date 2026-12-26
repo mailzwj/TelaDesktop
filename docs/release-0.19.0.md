@@ -22,10 +22,13 @@
 - **Ideogram 专用命令白名单**：只发送 checkpoint / LoRA、图片参考、尺寸（跟随参考时省略）、
   `--snapback`、prompt、采样、量化、`--cuda-graph` / `--vram-budget` 等安全参数，绝不透传
   H3 专属参数；P1 不显式传 `--vae`（由引擎自动发现 `flux2-vae.safetensors`）。
-- **界面**：工作台新增 Ideogram 卡片与模式卡片，隐藏 H3 专属控件；素材槽只接受图片且最多 3 张；
+- **界面**：工作台新增 Ideogram 模式，隐藏 H3 专属控件；素材槽只接受图片且最多 3 张；
   提示词改为纯文本英文输入（无六段式页签、无 `@` / `<Picture N>`、无 AI 优化与负面提示词）；
   切换模式时清理 H3 残留字段；总览按家族显示就绪与缺失组件；资产页「导入模型文件」新增
   Ideogram gated 权重说明与 Hugging Face 链接（不新增下载条目）。
+- **工作台生成模式改为分组下拉**：原有 12 张模式卡片替换为一个下拉选择，仍按核心模式 / 扩展视频 /
+  专业工具分组，每项保留图标、名称与说明；收起后显示当前模式、所属分组与说明。支持键盘导航、
+  Esc 与点击外部关闭，模式列表与切换逻辑不变。
 - **可选 text-encoder 选择**：工作台「模型」卡新增 text-encoder 下拉，列出主模型根与 ComfyUI
   只读目录里的 `text_encoders/`；主根顶层文件用裸名，外部或子目录文件用绝对路径，通过
   `--text-encoder` 传给引擎；留空则按引擎默认名自动查找。H3 与 Ideogram 都支持，H3 同家族
@@ -43,9 +46,9 @@
 
 - 后端 `pytest`：**1559 passed**。
 - 前端 `tsc --noEmit`：0 error。
-- `pnpm build` 通过（1806 modules；`index-C3egrzHQ.js` 991,533 B / `index-CcrQLQF6.css` 136,440 B）。
-- `build.ps1 -Version 0.19.0` 完整流水线通过（同版本重打包，包含 text-encoder 选择）：前端、
-  PyInstaller、冒烟、NSIS 均成功。
+- `pnpm build` 通过（1806 modules；`index-8bAgXfWP.js` 995,106 B / `index-BCcI3-N8.css` 138,186 B）。
+- `build.ps1 -Version 0.19.0` 完整流水线通过（同版本重打包：包含 text-encoder 选择与工作台生成模式
+  分组下拉）：前端、PyInstaller、冒烟、NSIS 均成功。
 - 冒烟 `/api/health` 返回 `version 0.19.0`；安装包 FileVersion / ProductVersion 为 `0.19.0`。
 - **未执行真机验收**：本机应用未激活 tela 0.6.1 引擎且没有 Ideogram 权重，未在真实 tela 0.6.1 +
   gated `ideogram-ai/Ideogram-4.6-dev-Comfy` 权重上跑 T2I / 编辑 / snapback / 64 镜阻断 / V22
@@ -55,7 +58,7 @@
 
 | 产物 | 大小 | SHA256 |
 | --- | --- | --- |
-| `dist\TelaDesktop-Setup-0.19.0.exe` | 24,148,606 B | `8F074A9AACC890EF9AEC83D5053007E25F98DD4F9726DAFA4D607AF730672ACD` |
+| `dist\TelaDesktop-Setup-0.19.0.exe` | 24,144,825 B | `2325B4CA2FCAF12BC3553FF90B067CEDEB3B1FEDA207F3C0AF9DE7410A7B1068` |
 
 安装包同时同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.19.0.exe`（SHA256 相同）。
 安装包未内置 tela 引擎与任何模型。

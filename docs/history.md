@@ -66,14 +66,19 @@
 > 直接隐藏，并避免为隐藏卡片继续请求预览帧。H3 视频与静图的采样预览不受影响；真实 engine
 > 若以后为 Ideogram 输出预览帧，需要同时移除这个隐藏分支。
 >
+> 工作台生成模式下拉（同版本重打包）：`web/src/components/workbench/ModePicker.tsx` 把原来的
+> 三组模式卡片平铺改成一个下拉选择，分组、模式名称、图标与说明保持不变；收起状态仍显示当前模式、
+> 所属分组与说明。下拉通过 portal 定位，支持方向键 / Home / End / Enter / Esc / Tab、点击外部关闭
+> 与滚动 / 窗口尺寸变化时重新定位。`web/src/styles.css` 增加对应样式；`docs/usage.md` 同步说明。
+>
 > 文档同步：`AGENTS.md`、`docs/usage.md`、`docs/api.md`、`README.md` 更新规则数 36、模式数 17、
 > 推荐引擎 0.6.1 与 Ideogram 说明；`docs/release-0.19.0.md` 记录本版要点。
 >
 > 验证：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，
-> `index-C3egrzHQ.js` 991,533 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0`
+> `index-8bAgXfWP.js` 995,106 B / `index-BCcI3-N8.css` 138,186 B）；`build.ps1 -Version 0.19.0`
 > 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；冒烟 `/api/health` 为 `version 0.19.0`；
-> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,148,606 B，SHA256
-> `8F074A9AACC890EF9AEC83D5053007E25F98DD4F9726DAFA4D607AF730672ACD`，并同步到
+> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,144,825 B，SHA256
+> `2325B4CA2FCAF12BC3553FF90B067CEDEB3B1FEDA207F3C0AF9DE7410A7B1068`，并同步到
 > `F:\TelaStudio-发布`（同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上做真机验收**
 > （本机应用未激活 0.6.1 引擎且无 Ideogram 权重）；真实渲染、64 镜阻断、V22 回退与 RenderSpec
 > 还原需在有 0.6.1 与权重的机器上复核。

@@ -12,7 +12,7 @@
 
 **Ideogram 4.6 与 tela 0.6.1 适配已交付（`0.19.0`）**：新增单一 `ideogram` 图像模式（0 张参考 = 文生图，1–3 张图片参考 = 编辑，PNG 单帧、无音频），支持 `--snapback auto/on/off` 与 `followRefSize`；规则 36（`V36_*`）覆盖引擎 / 家族 / 采样 / CFG / 负面提示词 / 步数 / DiT 量化 / 参考图 / 视频字段 / 尺寸 / 输出；模型扫描与 doctor 识别 `ideogram4` 家族（`ideogram4` 检查点 + `qwen3vl_8b*` 文本编码器 + `flux2*vae*`），能力探测新增 `ideogram` / `modelFamilies` / `storyboardMaxShots`（`CAPABILITY_PROBE_VERSION=5`）；0.6.1 起 H3 故事板 `--shots` 上限 64 镜、`V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn（模型解析还会回退到 `COMFYUI_MODELS` 与 Hugging Face 缓存）；工作台可选 text-encoder（主模型根或 ComfyUI 只读目录，显式 `--text-encoder`，留空自动查找）；Ideogram 任务的采样预览卡隐藏（引擎 only 报步数、不输出预览帧）；模型下载中心不代下 gated 的 Ideogram 权重，只提供手动 `huggingface-cli` 指引。
 
-**验证状态（2026-12-26，Ideogram 4.6 / 引擎 0.6.1 适配，`0.19.0`，分支 `feat/ideogram-4.6`）**：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，bundle `index-C3egrzHQ.js` 991,533 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；`python -m app.main --smoke-test` 通过（`version 0.19.0`）；安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,148,606 B，SHA256 `8F074A9AACC890EF9AEC83D5053007E25F98DD4F9726DAFA4D607AF730672ACD`（`F:\TelaStudio-发布` 同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上执行真机验收**（本机应用未激活 0.6.1 引擎，且无 Ideogram 权重）；空/假引擎下的能力探测、doctor 夹具、命令白名单、规则 36、故事板上限、V22 降级与 h3Ready 判定均有自动化测试覆盖。
+**验证状态（2026-12-26，Ideogram 4.6 / 引擎 0.6.1 适配，`0.19.0`，分支 `main`；同版本重打包含工作台生成模式分组下拉）**：`pytest` **1559 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，bundle `index-8bAgXfWP.js` 995,106 B / `index-BCcI3-N8.css` 138,186 B）；`build.ps1 -Version 0.19.0` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；`python -m app.main --smoke-test` 通过（`version 0.19.0`）；安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,144,825 B，SHA256 `2325B4CA2FCAF12BC3553FF90B067CEDEB3B1FEDA207F3C0AF9DE7410A7B1068`（`F:\TelaStudio-发布` 同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上执行真机验收**（本机应用未激活 0.6.1 引擎，且无 Ideogram 权重）；空/假引擎下的能力探测、doctor 夹具、命令白名单、规则 36、故事板上限、V22 降级与 h3Ready 判定均有自动化测试覆盖。
 
 ---
 
@@ -66,7 +66,7 @@
   - `dist\TelaDesktop\TelaDesktop.exe` —— 免安装目录版（目录 47,865,535 字节 / 804 个文件，exe 13,438,624 字节，FileVersion/ProductVersion 均为 `0.15.0`，SHA256 `6909E3CE36AC08D80E396864DEA46A9AA5A1B15EE896C264CDCFB782E0FA1D3B`）。
   - `dist\TelaDesktop-Setup-0.15.0.exe` —— NSIS 安装包（22,964,498 字节，SHA256 `A0B8C1A70ADC4CBAE24E1CF69C03147043D2D132C2661387933C58E71CEC4961`）。
   - `F:\TelaStudio-发布\TelaDesktop-Setup-0.15.0.exe` —— 工作区外的发布副本（SHA256 与本次构建相同）。
-  - 旧 `0.6.2` / `0.7.0` / `0.7.1` / `0.8.0` / `0.9.0` / `0.10.0` / `0.10.1` / `0.10.2` / `0.11.0` / `0.12.0` / `0.12.1` / `0.12.2` / `0.13.0` / `0.13.1` / `0.13.2` / `0.14.0` / `0.16.0` 产物仍在 `dist\` 中，仅作历史对照；**已发布 GitHub Release 为 `v0.16.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.16.0>（安装包 `TelaDesktop-Setup-0.16.0.exe`，23,046,168 字节，SHA256 `7701F51D…D7721BA`）。
+  - **已发布 GitHub Release 为 `v0.19.0`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.19.0>（安装包 `TelaDesktop-Setup-0.19.0.exe`，24,144,825 字节，SHA256 `2325B4CA2FCAF12BC3553FF90B067CEDEB3B1FEDA207F3C0AF9DE7410A7B1068`）；`dist\` 还保留 `0.15.0`–`0.18.2` 的历史安装包，仅作对照。
 - **当前目录是 git 仓库。** 不要重写历史，也不要在未确认的情况下执行破坏性 git 命令。
 - `dist\`、`build\`、`web\dist\`、`.devdata\`、`web\node_modules\` 都是生成物，已在 `.gitignore` 中；不要手改这些目录里的内容。源码改动后需要重新构建。
 
