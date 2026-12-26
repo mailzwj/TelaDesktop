@@ -1231,6 +1231,14 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
     * a primary root whose ``vae/`` exists but holds a differently named file;
       the catalog cannot see that, so ``doctor_models`` is consulted.
     """
+    version = _engine_version_text(ctx)
+    fallback_supported = bool(version) and version_key(version) >= (0, 6, 1)
+    level = "warn" if fallback_supported else "block"
+    fallback_note = (
+        " tela 0.6.1+ 还会从 COMFYUI_MODELS 与 Hugging Face 缓存回退查找。"
+        if fallback_supported
+        else ""
+    )
     catalog = ctx.models
     if not catalog:
         return
@@ -1259,7 +1267,7 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                 issues,
                 "V22_MODEL_ROOT_SCOPE",
                 22,
-                "block",
+                level,
                 f"模型根里没有{label}：引擎只从模型根读取，不会使用 {'、'.join(elsewhere)} 中的同名文件",
                 field="model.checkpoint",
                 hint=(
@@ -1267,7 +1275,8 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                     f"{'text_encoders' if role == 'text_encoder' else 'vae'} 读取，"
                     "不递归子目录、也不跨根。把该文件复制或硬链接到模型根，"
                     "或把模型根直接指向含它的目录。"
-                ),
+                )
+                + fallback_note,
                 fix={
                     "kind": "openSettings",
                     "label": "打开模型路径设置",
@@ -1311,13 +1320,14 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                     issues,
                     "V22_MODEL_NAME_MISMATCH",
                     22,
-                    "block",
+                    level,
                     f"引擎找不到它要的{label}：模型根里虽然有文件，但文件名不匹配",
                     field="model.checkpoint",
                     hint=(
                         f"`{target}` 下有 {names}，但引擎只按固定文件名打开，需要 {need}。"
                         "重命名或补上该文件即可；引擎不做模糊匹配。"
-                    ),
+                    )
+                    + fallback_note,
                     fix={
                         "kind": "openSettings",
                         "label": "打开模型路径设置",
@@ -1356,10 +1366,10 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                 issues,
                 "V22_MODEL_NAME_MISMATCH",
                 22,
-                "block",
+                level,
                 message,
                 field="model.checkpoint",
-                hint=hint,
+                hint=hint + fallback_note,
                 fix={
                     "kind": "openSettings",
                     "label": "打开模型路径设置",
@@ -1712,6 +1722,17 @@ def _rule_storyboard(
     normalized, shot_issues = normalize_shots(shots)
     issues.extend(shot_issues)
     engine_version = str((ctx.capabilities or {}).get("version") or "")
+    shot_cap = storyboard_max_shots(engine_version or _engine_version_text(ctx))
+    if len(normalized) > shot_cap:
+        _add(
+            issues,
+            "V30_STORYBOARD_SHOT_CAP",
+            30,
+            "block",
+            f"当前引擎一次最多渲染 {shot_cap} 个镜头，故事板有 {len(normalized)} 镜",
+            field="storyboard.shots",
+            hint="tela 0.6.1 把 --shots 上限降到 64；删掉多余的镜头，或把故事板拆成两块分别渲染。",
+        )
     old_engine = bool(engine_version) and not storyboard_supports_chain(engine_version)
     # Optional global refs are argv-level (``--ref`` next to ``--shots``), so a
     # shot that names <Picture N> must stay inside that shared list. A 0.5.22

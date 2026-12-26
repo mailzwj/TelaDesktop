@@ -2082,3 +2082,50 @@ def test_ideogram_is_not_blocked_by_h3_checkpoint_loadable_rules(tmp_path: Path)
     assert "V22_CHECKPOINT_UNLOADABLE" not in codes
     assert "V22_MODEL_NAME_MISMATCH" not in codes
     assert not [code for code in codes if code.startswith("V36_")]
+
+
+def test_storyboard_shot_cap_uses_the_engine_limit() -> None:
+    shots = [{"prompt": f"shot {i}"} for i in range(65)]
+    spec = _spec({"mode": "storyboard", "storyboard": {"shots": shots}})
+
+    old = _codes(validate_spec(spec, ValidationContext(engine_version="0.5.22")))
+    assert "V30_STORYBOARD_SHOT_CAP" not in old
+
+    new = _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1")))
+    assert "V30_STORYBOARD_SHOT_CAP" in new
+
+
+def test_primary_root_rule_downgrades_on_0_6_1(tmp_path: Path) -> None:
+    """0.6.1 also searches COMFYUI_MODELS and the HF cache, so a primary-root
+    filename mismatch may still resolve; the old hard block becomes a warning."""
+    root = tmp_path / "models"
+    (root / "diffusion_models").mkdir(parents=True)
+    (root / "diffusion_models" / "minimax_h3_int4.safetensors").write_bytes(b"x" * 16)
+    (root / "vae").mkdir()
+    (root / "vae" / "wrong_name.safetensors").write_bytes(b"x" * 16)
+    catalog = scan_models(root)
+    doctor_models = {"dir": str(root), "textEncoder": True, "videoVaeDec": False}
+    spec = _spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "minimax_h3_int4.safetensors"},
+            "prompt": {"text": "hi"},
+        }
+    )
+    old = validate_spec(
+        spec,
+        ValidationContext(
+            engine_version="0.5.22", models=catalog, doctor_models=doctor_models
+        ),
+    )
+    assert any(
+        issue["code"] == "V22_MODEL_NAME_MISMATCH" and issue["level"] == "block"
+        for issue in old
+    )
+
+    new = validate_spec(
+        spec,
+        ValidationContext(engine_version="0.6.1", models=catalog, doctor_models=doctor_models),
+    )
+    matches = [issue for issue in new if issue["code"] == "V22_MODEL_NAME_MISMATCH"]
+    assert matches and all(issue["level"] == "warn" for issue in matches)
