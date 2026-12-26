@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import struct
 import time
 import zipfile
 from pathlib import Path
@@ -1428,4 +1429,117 @@ def test_inpaint_mask_endpoint_rejects_large_png(app_env, monkeypatch) -> None:
         json={"session": "inpaint", "png": base64.b64encode(_PNG_1X1).decode()},
     )
     assert response.status_code == 413
+
+
+def test_ideogram_only_catalog_is_ready(app_env) -> None:
+    client, ctx, tmp_path = app_env
+    client.get("/")
+
+    root = tmp_path / "models"
+    header = json.dumps(
+        {
+            "model.diffusion_model.embed_image_indicator.weight": {
+                "dtype": "F16",
+                "shape": [1],
+                "data_offsets": [0, 2],
+            },
+            "model.diffusion_model.input_proj.weight": {
+                "dtype": "F16",
+                "shape": [1],
+                "data_offsets": [0, 2],
+            },
+        }
+    ).encode()
+    diffusion = root / "diffusion_models"
+    diffusion.mkdir(parents=True)
+    (diffusion / "ideogram_4.6_int8_convrot.safetensors").write_bytes(
+        struct.pack("<Q", len(header)) + header + b"\0\0"
+    )
+    (root / "text_encoders").mkdir()
+    (root / "text_encoders" / "qwen3vl_8b_int8_convrot.safetensors").write_bytes(b"x" * 16)
+    (root / "vae").mkdir()
+    (root / "vae" / "flux2-vae.safetensors").write_bytes(b"x" * 16)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+    ctx.models.scan(refresh=True)
+
+    state = ctx.effective_models_state()
+
+    assert state["ready"] is True
+    assert state["ideogramReady"] is True
+    assert state["h3Ready"] is False
+    assert state["families"] == ["ideogram4"]
+
+
+def test_ideogram_catalog_without_flux2_vae_is_not_ready(app_env) -> None:
+    client, ctx, tmp_path = app_env
+    client.get("/")
+
+    root = tmp_path / "models"
+    header = json.dumps(
+        {
+            "model.diffusion_model.embed_image_indicator.weight": {
+                "dtype": "F16",
+                "shape": [1],
+                "data_offsets": [0, 2],
+            },
+            "model.diffusion_model.input_proj.weight": {
+                "dtype": "F16",
+                "shape": [1],
+                "data_offsets": [0, 2],
+            },
+        }
+    ).encode()
+    (root / "diffusion_models").mkdir(parents=True)
+    (root / "diffusion_models" / "ideogram_4.6_int8_convrot.safetensors").write_bytes(
+        struct.pack("<Q", len(header)) + header + b"\0\0"
+    )
+    (root / "text_encoders").mkdir()
+    (root / "text_encoders" / "qwen3vl_8b_int8_convrot.safetensors").write_bytes(b"x" * 16)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+    ctx.models.scan(refresh=True)
+
+    state = ctx.effective_models_state()
+
+    assert state["ideogramReady"] is False
+    assert state["ready"] is False
+
+
+def test_storyboard_limits_follow_the_active_engine(app_env, fake_probe) -> None:
+    client, ctx, tmp_path = app_env
+    client.get("/")
+    assert client.get("/api/storyboards/limits").json()["limits"]["maxShots"] == 100
+
+    ctx.engine.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+
+    assert client.get("/api/storyboards/limits").json()["limits"]["maxShots"] == 64
+
+
+def test_serve_options_hide_ideogram_checkpoints(app_env, tmp_path: Path) -> None:
+    import json
+    import struct
+
+    client, ctx, _tmp = app_env
+    client.get("/")
+    root = tmp_path / "models"
+    (root / "diffusion_models").mkdir(parents=True)
+    keys = {
+        "model.diffusion_model.embed_image_indicator.weight": {
+            "dtype": "F16",
+            "shape": [1],
+            "data_offsets": [0, 2],
+        },
+        "model.diffusion_model.input_proj.weight": {
+            "dtype": "F16",
+            "shape": [1],
+            "data_offsets": [0, 2],
+        },
+    }
+    header = json.dumps(keys).encode()
+    (root / "diffusion_models" / "ideogram_4.6_int8_convrot.safetensors").write_bytes(
+        struct.pack("<Q", len(header)) + header + b"\0\0"
+    )
+    ctx.settings.update({"paths": {"models": str(root)}})
+
+    names = [item["name"] for item in client.get("/api/serve").json()["options"]["checkpoints"]]
+    assert "ideogram_4.6_int8_convrot.safetensors" not in names
 

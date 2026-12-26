@@ -279,3 +279,12 @@ def test_single_flight_rejects_second_request(tmp_path: Path) -> None:
         service.optimize({"mode": "t2v", "output": {"frames": 121}}, "A cat", "draft")
     assert excinfo.value.code == "LLM_BUSY"
     thread.join(timeout=3)
+
+
+def test_unsupported_ideogram_mode_has_its_own_hint(tmp_path: Path) -> None:
+    cloud = FakeCloud([BASE_TEXT])
+    service = _service(tmp_path, cloud)
+    with pytest.raises(LlmError) as excinfo:
+        service.optimize({"mode": "ideogram", "output": {"frames": 1}}, "A cat", "draft")
+    assert excinfo.value.code == "PROMPT_MODE_UNSUPPORTED"
+    assert "Ideogram" in (excinfo.value.detail or "")

@@ -293,7 +293,14 @@ def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any
         frames_int = int(frames) if frames is not None else 0
     except (TypeError, ValueError):
         frames_int = 0
-    if frames_int == 1:
+    checkpoint_name = Path(str(_pick(options, "checkpoint") or raw.get("model") or "")).name
+    snapback_token = str(_pick(options, "snapback") or "").strip().lower()
+    # Ideogram is identified by its family option or its checkpoint filename; it
+    # may also render a single frame with no reference at all.
+    is_ideogram = snapback_token != "" or "ideogram" in checkpoint_name.lower()
+    if is_ideogram:
+        mode = "ideogram"
+    elif frames_int == 1:
         px = (int(width or 0) * int(height or 0))
         mode = "image-16mp" if px > 8_000_000 else "image-4-8mp"
     elif refs:
@@ -380,4 +387,10 @@ def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any
     }
     if audio_mode == "file":
         spec["audio"]["path"] = audio_token
+    if mode == "ideogram":
+        explicit_size = any(_pick(options, key) for key in ("size", "width", "height"))
+        spec["ideogram"] = {
+            "snapback": snapback_token if snapback_token in {"on", "off"} else "auto",
+            "followRefSize": bool(refs) and not explicit_size,
+        }
     return spec, issues

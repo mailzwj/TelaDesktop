@@ -210,3 +210,17 @@ def test_format_seconds() -> None:
     assert format_seconds(9) == "9s"
     assert format_seconds(204) == "3m24s"
     assert format_seconds(3700) == "1h01m"
+
+
+def test_ideogram_estimate_uses_its_own_weight_table() -> None:
+    base = {
+        "output": {"frames": 1, "width": 1024, "height": 1024, "seed": 1},
+        "sampling": {"steps": 12},
+        "quant": {"dit": "int8"},
+    }
+    ideogram = estimate_job({**base, "mode": "ideogram"})
+    h3 = estimate_job({**base, "mode": "t2v"})
+
+    assert ideogram["vramPeakMb"] > h3["vramPeakMb"]
+    assert any("Ideogram" in note for note in ideogram["notes"])
+    assert ideogram["basis"]["steps"] == 12

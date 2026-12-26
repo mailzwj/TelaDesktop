@@ -22,6 +22,10 @@ _DIT_WEIGHT_GB = {
 }
 _DEFAULT_WEIGHT_GB = 6.0
 
+# Ideogram 4.6 DiT weights (int8-convrot / native bf16). The Qwen3-VL-8B text
+# encoder (8.8 / 16.4 GB) and Flux.2 VAE are additional; the note says so.
+_IDEOGRAM_WEIGHT_GB = {"int8": 9.0, "bf16": 18.0}
+
 # Seconds per (step * frame * megapixel). Fitted very loosely to the H3 family.
 _SECONDS_PER_STEP_FRAME_MP = 0.11
 
@@ -82,7 +86,11 @@ def estimate_job(
             target_mp = max(0.05, (tw * th) / 1_000_000)
 
     precision = str(quant.get("dit") or "").strip().lower()
-    weight_gb = _DIT_WEIGHT_GB.get(precision, _DEFAULT_WEIGHT_GB)
+    is_ideogram = str(spec.get("mode") or "") == "ideogram"
+    if is_ideogram:
+        weight_gb = _IDEOGRAM_WEIGHT_GB.get(precision, 9.0)
+    else:
+        weight_gb = _DIT_WEIGHT_GB.get(precision, _DEFAULT_WEIGHT_GB)
 
     # Activations grow with pixels; video keeps a latent window resident instead
     # of the whole clip, so the frame term saturates hard. Peak is at the
@@ -114,7 +122,12 @@ def estimate_job(
             f"目标 {stage2} 步 @ {target_w}x{target_h}"
         )
         notes.append("SelfLift 省时间不省显存，峰值按目标分辨率估算")
-    if precision not in _DIT_WEIGHT_GB:
+    if is_ideogram:
+        notes.append(
+            "Ideogram 4.6 权重按 DiT 计（另需 Qwen3-VL-8B 文本编码器与 Flux.2 VAE）；"
+            "耗时沿用 H3 公式，仅供参考"
+        )
+    elif precision not in _DIT_WEIGHT_GB:
         notes.append("未知量化档位，按 bf16 与 INT4 之间估算")
     if vram_limit_mb and vram_limit_mb > 0:
         limit_gb = vram_limit_mb / 1024

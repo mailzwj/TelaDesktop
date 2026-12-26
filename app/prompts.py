@@ -443,11 +443,14 @@ class PromptService:
         else:
             target = target_for(str(prepared.get("mode") or ""), prepared)
         if target is None:
-            raise LlmError(
-                "PROMPT_MODE_UNSUPPORTED",
-                "当前模式不支持 H3 提示词生成",
-                "请使用 T2VA / I2VA / FL2VA / L2VA / Ref2VA 对应的模式",
+            mode = str(prepared.get("mode") or "")
+            detail = (
+                "Ideogram 4.6 使用自然语言英文提示词，请直接在提示词卡手写；"
+                "AI 优化只覆盖 H3 / 配音 / FaceFix"
+                if mode == "ideogram"
+                else "请使用 T2VA / I2VA / FL2VA / L2VA / Ref2VA 对应的模式"
             )
+            raise LlmError("PROMPT_MODE_UNSUPPORTED", "当前模式不支持 H3 提示词生成", detail)
         first = bool(prepared.get("firstFrame"))
         last = bool(prepared.get("lastFrame"))
         if target == "I2VA" and not first:

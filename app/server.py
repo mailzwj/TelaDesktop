@@ -120,13 +120,13 @@ from .updateservice import AppUpdateService
 from .spec import (
     ASPECTS,
     DEFAULT_MODE,
-    MAX_STORYBOARD_SHOTS,
     MODE_META,
     SPEC_VERSION,
     SpecError,
     default_spec,
     dimensions_for,
     prepare_spec,
+    storyboard_max_shots,
 )
 from .tools import MAX_STORYBOARD_BYTES, StoryboardError, StoryboardStore
 from .tutorials import TutorialError, image_path as tutorial_image_path, load_tutorials
@@ -744,14 +744,23 @@ def _models_check_merged(
     """
     merged: list[dict[str, Any]] = []
     ready = bool(catalog_state.get("ready"))
-    doctor_ready = bool(doctor_models.get("checkpoints")) and bool(doctor_models.get("textEncoder"))
+    if "h3Ready" in doctor_models or "ideogramReady" in doctor_models:
+        doctor_ready = bool(doctor_models.get("h3Ready")) or bool(doctor_models.get("ideogramReady"))
+    else:
+        doctor_ready = bool(doctor_models.get("checkpoints")) and bool(doctor_models.get("textEncoder"))
     roots = [str(item) for item in (catalog_state.get("roots") or []) if item]
+    families = list(catalog_state.get("families") or [])
+    family_labels = [
+        "Ideogram 4.6" if family == "ideogram4" else "H3" for family in families
+    ]
+    family_text = f" · {' / '.join(family_labels)}" if family_labels else ""
     detail = (
-        f"{catalog_state.get('diffusionCopies', 0)} 个 DiT · 文本编码器"
+        f"{catalog_state.get('diffusionCopies', 0)} 个 DiT{family_text} · 文本编码器"
         f"{'就绪' if catalog_state.get('textEncoder') else '缺失'} · "
-        f"Video VAE {'就绪' if catalog_state.get('vae') else '缺失'} · "
-        f"扫描根 {catalog_state.get('root') or '—'}"
     )
+    if "h3" in families:
+        detail += f"Video VAE {'就绪' if catalog_state.get('vae') else '缺失'} · "
+    detail += f"扫描根 {catalog_state.get('root') or '—'}"
     if len(roots) > 1:
         detail += f"（另合并 {len(roots) - 1} 个只读目录，角色文件仍只从扫描根读取）"
     if ready:
@@ -801,9 +810,15 @@ def _with_models_check(doctor: dict[str, Any], catalog_state: dict[str, Any]) ->
         "videoVaeDec": bool(catalog_state.get("vae")),
         "ready": catalog_ready,
         "source": "catalog",
+        "families": list(catalog_state.get("families") or []),
+        "h3Ready": bool(catalog_state.get("h3Ready")),
+        "ideogramReady": bool(catalog_state.get("ideogramReady")),
     }
 
-    doctor_ready = bool(doctor_models.get("checkpoints")) and bool(doctor_models.get("textEncoder"))
+    if "h3Ready" in doctor_models or "ideogramReady" in doctor_models:
+        doctor_ready = bool(doctor_models.get("h3Ready")) or bool(doctor_models.get("ideogramReady"))
+    else:
+        doctor_ready = bool(doctor_models.get("checkpoints")) and bool(doctor_models.get("textEncoder"))
     if doctor_models and doctor_ready != catalog_ready and not catalog_ready:
         # Only worth a row when the app itself is reporting trouble. When the
         # catalog says ready, doctor's dissent is not something the user can act
@@ -1243,6 +1258,10 @@ class AppContext:
         engine_supports_unpruned = not version or version_key(version) >= (0, 5, 21)
         checkpoints: list[dict[str, Any]] = []
         for item in (catalog.get("roles") or {}).get("diffusion") or []:
+            if item.get("modelFamily") == "ideogram4":
+                # `tela serve` console is the H3 pipeline; Ideogram has no serve
+                # path yet, so do not offer a checkpoint it would reject.
+                continue
             if item.get("engineLoadable") is False:
                 continue
             layout = str(item.get("ditLayout") or "")
@@ -1364,8 +1383,24 @@ class AppContext:
             return [item for item in (roles.get(role) or []) if item.get("isPrimary")]
 
         diffusion = _primary("diffusion")
-        text = bool(_primary("text_encoder"))
-        vae = bool(_primary("vae"))
+        text_items = _primary("text_encoder")
+        vae_items = _primary("vae")
+        text = bool(text_items)
+        vae = bool(vae_items)
+        families = sorted(
+            {str(item.get("modelFamily") or "h3") for item in diffusion}
+        )
+        # Readiness is per family: a root holding only Ideogram weights plus
+        # the Qwen3-VL-8B encoder and Flux.2 VAE is ready for `ideogram`, not
+        # for H3.
+        ideogram_text = any("qwen3vl_8b" in str(item.get("name") or "").lower() for item in text_items)
+        ideogram_vae = any(
+            "flux2" in str(item.get("name") or "").lower()
+            and "vae" in str(item.get("name") or "").lower()
+            for item in vae_items
+        )
+        h3_ready = any(family != "ideogram4" for family in families) and text
+        ideogram_ready = "ideogram4" in families and ideogram_text and ideogram_vae
         return {
             "root": str(catalog.get("root") or ""),
             "roots": list(catalog.get("roots") or []),
@@ -1373,7 +1408,10 @@ class AppContext:
             "diffusionCopies": len(diffusion),
             "textEncoder": text,
             "vae": vae,
-            "ready": bool(diffusion) and text,
+            "families": families,
+            "h3Ready": h3_ready,
+            "ideogramReady": ideogram_ready,
+            "ready": h3_ready or ideogram_ready,
             "source": "catalog",
         }
 
@@ -2927,7 +2965,7 @@ def create_app(ctx: AppContext) -> FastAPI:
         """
         return {
             "limits": {
-                "maxShots": MAX_STORYBOARD_SHOTS,
+                "maxShots": storyboard_max_shots(ctx.engine.active_version()),
                 "defaultFrames": default_spec("storyboard")["output"]["frames"],
                 "maxShotPrompt": MAX_SHOT_PROMPT,
                 "maxBytes": MAX_STORYBOARD_BYTES,

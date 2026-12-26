@@ -206,3 +206,27 @@ def test_lora_dependency_marks_only_the_mode_variant_as_required(tmp_path: Path)
     fl2va = {item["key"]: item for item in build_minimal_profile("t2v", catalog)["profile"]["dependencies"]}
     assert fl2va["lora"]["required"] is False
     assert fl2va["loraFl2va"]["required"] is True
+
+
+def test_minimal_hides_ideogram_checkpoints(tmp_path: Path) -> None:
+    catalog = _catalog(tmp_path)
+    ideogram = _entry("ideogram_4.6_int8_convrot.safetensors", "diffusion", tmp_path / "models")
+    ideogram["modelFamily"] = "ideogram4"
+    ideogram["ditLayout"] = "ideogram4"
+    ideogram["engineLoadable"] = True
+    catalog["roles"]["diffusion"].insert(0, ideogram)
+
+    payload = build_minimal_profile("ref2va-multi", catalog)
+
+    names = [item["name"] for item in payload["profile"]["checkpoints"]]
+    assert "ideogram_4.6_int8_convrot.safetensors" not in names
+    # The H3 default must still win, even if the user passes the ideogram name.
+    assert (
+        payload["spec"]["model"]["checkpoint"]
+        == "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
+    )
+    explicit = build_minimal_profile("ref2va-multi", catalog, "ideogram_4.6_int8_convrot.safetensors")
+    assert (
+        explicit["spec"]["model"]["checkpoint"]
+        == "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
+    )

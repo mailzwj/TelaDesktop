@@ -185,3 +185,8 @@ def test_bundled_manifest_plan_covers_a_render(tmp_path: Path) -> None:
     assert "dit-fl2va-int4" in ids
     assert "text-qwen3vl-32b-int4" in ids
     assert "vae-video-int8-convrot" in ids
+
+
+def test_ideogram_mode_requires_no_manifest_models() -> None:
+    # P1: Ideogram weights are a manual HF download, not a manifest pack.
+    assert required_model_ids(default_spec("ideogram"), _manifest()) == []

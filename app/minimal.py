@@ -113,6 +113,9 @@ def _select_checkpoint(
     diffusion: list[dict[str, Any]], value: str = ""
 ) -> dict[str, Any] | None:
     """Resolve a requested checkpoint, then fall back to the default model."""
+    # Minimal generation is an H3 pipeline; an Ideogram checkpoint is listed by
+    # the workbench but must never become this page's implicit default.
+    diffusion = [entry for entry in diffusion if entry.get("modelFamily") != "ideogram4"]
     if value:
         lowered = value.casefold()
         for entry in diffusion:
@@ -133,6 +136,8 @@ def _checkpoints(catalog: dict[str, Any] | None, selected: dict[str, Any] | None
     selected_value = _entry_value(selected)
     options: list[dict[str, Any]] = []
     for entry in entries:
+        if entry.get("modelFamily") == "ideogram4":
+            continue
         if entry.get("engineLoadable") is False:
             continue
         name = str(entry.get("name") or "")

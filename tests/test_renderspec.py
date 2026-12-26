@@ -208,3 +208,43 @@ def test_parse_latent_upscaler_reads_a_fractional_scale_and_split() -> None:
     assert parsed is not None
     assert parsed["scale"] == 2.5
     assert parsed["splitSigma"] == 0.35
+
+
+def test_to_app_spec_maps_ideogram_snapback() -> None:
+    raw = {
+        "prompt": "A red ball on a wooden table",
+        "frames": 1,
+        "width": 1024,
+        "height": 1024,
+        "options": [
+            "checkpoint=D:\\models\\ideogram_4.6_int8_convrot.safetensors",
+            "snapback=off",
+            "steps=12",
+            "sampler=euler",
+            "quant=dit=int8",
+        ],
+    }
+    spec, issues = renderspec.to_app_spec(raw)
+
+    assert not issues
+    assert spec["mode"] == "ideogram"
+    assert spec["output"]["frames"] == 1
+    assert spec["ideogram"] == {"snapback": "off", "followRefSize": False}
+
+
+def test_to_app_spec_ideogram_follows_the_reference_size() -> None:
+    raw = {
+        "prompt": "Make it rainy",
+        "frames": 1,
+        "options": [
+            "checkpoint=D:\\models\\ideogram_4.6_int8_convrot.safetensors",
+            "ref=D:\\refs\\a.png",
+            "snapback=on",
+            "steps=12",
+            "sampler=euler",
+        ],
+    }
+    spec, _issues = renderspec.to_app_spec(raw)
+
+    assert spec["mode"] == "ideogram"
+    assert spec["ideogram"] == {"snapback": "on", "followRefSize": True}

@@ -47,6 +47,9 @@ def required_model_ids(spec: dict[str, Any], manifest: dict[str, Any]) -> list[s
     # refmod / quantize build an artefact; they do not load the render stack.
     if mode in {"refmod", "quantize"}:
         return []
+    # P1: Ideogram weights are a manual Hugging Face download, not a manifest pack.
+    if mode == "ideogram":
+        return []
     checkpoint = str((spec.get("model") or {}).get("checkpoint") or "").strip()
 
     needed: list[str] = []
