@@ -330,3 +330,45 @@ def test_scan_marks_ideogram_checkpoints_and_keeps_h3_layout(tmp_path: Path) -> 
     h3 = by_name["h3.safetensors"]
     assert h3["modelFamily"] == "h3"
     assert h3["ditLayout"] == "pruned"
+
+
+def test_read_checkpoint_family_edge_cases(tmp_path: Path) -> None:
+    from app.models import read_checkpoint_family, read_dit_layout
+
+    partial = tmp_path / "partial.safetensors"
+    _write_safetensors(partial, ["embed_image_indicator.weight"])
+    assert read_checkpoint_family(partial) == "h3"
+
+    metadata = {
+        "__metadata__": {"format": "pt"},
+        "embed_image_indicator.weight": {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]},
+        "input_proj.weight": {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]},
+    }
+    header = json.dumps(metadata).encode()
+    with_metadata = tmp_path / "with_metadata.safetensors"
+    with_metadata.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+    assert read_checkpoint_family(with_metadata) == "ideogram4"
+
+    for index, raw in enumerate((b"[]", b'"x"')):
+        non_object = tmp_path / f"non_object{index}.safetensors"
+        non_object.write_bytes(struct.pack("<Q", len(raw)) + raw + b"\0\0")
+        assert read_checkpoint_family(non_object) is None
+        assert read_dit_layout(non_object) is None
+
+    assert read_checkpoint_family(tmp_path / "missing.safetensors") is None
+
+
+def test_scan_records_unknown_family_for_unreadable_header(tmp_path: Path) -> None:
+    root = tmp_path / "models"
+    junk = root / "diffusion_models" / "junk.safetensors"
+    junk.parent.mkdir(parents=True, exist_ok=True)
+    junk.write_bytes(b"not a safetensors file")
+    raw = b"[]"
+    non_object = root / "diffusion_models" / "non_object.safetensors"
+    non_object.write_bytes(struct.pack("<Q", len(raw)) + raw + b"\0\0")
+
+    entries = {item["name"]: item for item in scan_models(root)["roles"]["diffusion"]}
+    for name in ("junk.safetensors", "non_object.safetensors"):
+        assert entries[name]["modelFamily"] is None
+        assert entries[name]["ditLayout"] is None
+        assert entries[name]["engineLoadable"] is None

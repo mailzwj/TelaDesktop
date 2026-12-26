@@ -127,6 +127,8 @@ def read_dit_layout(path: Path) -> str | None:
             if length <= 0 or length > 64 * 1024 * 1024:
                 return None
             header = json.loads(handle.read(length))
+            if not isinstance(header, dict):
+                return None
             header.pop("__metadata__", None)
             # The engine picks the tensor prefix the same way: an unprefixed
             # header means an unprefixed checkpoint, everything else is
@@ -190,6 +192,8 @@ def read_checkpoint_family(path: Path) -> str | None:
                 return None
             header = json.loads(handle.read(length))
     except (OSError, ValueError, struct.error):
+        return None
+    if not isinstance(header, dict):
         return None
     header.pop("__metadata__", None)
     names = set(header)
