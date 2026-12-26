@@ -265,7 +265,7 @@ export function PromptAssistantPanel({
   const status = statusQuery.data;
   const unsupported = Boolean(
     spec &&
-      ["image-16mp", "image-4-8mp", "long-video", "storyboard", "inpaint", "refmod", "quantize"].includes(
+      ["image-16mp", "image-4-8mp", "ideogram", "long-video", "storyboard", "inpaint", "refmod", "quantize"].includes(
         spec.mode,
       ),
   );

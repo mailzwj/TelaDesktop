@@ -172,6 +172,12 @@ export interface Capabilities {
   latentUpscaler?: boolean;
   /** 0.5.21+: Comfy-Org unpruned H3 checkpoints load via rank-8 AdaLN projection. */
   unprunedCheckpoints?: boolean;
+  /** The engine advertises the Ideogram 4.6 mode. */
+  ideogram?: boolean;
+  /** Model families the engine can render (e.g. `h3`, `ideogram4`). */
+  modelFamilies?: string[];
+  /** Maximum shots per storyboard accepted by the engine. */
+  storyboardMaxShots?: number;
   helpChars: number;
   probedAt: string;
 }
@@ -204,6 +210,18 @@ export interface DoctorModels {
   ready?: boolean;
   /** ``catalog`` when the verdict came from the asset scan rather than doctor. */
   source?: "catalog" | "doctor";
+  /** Checkpoint name → detected model family (`h3` / `ideogram4`). */
+  checkpointFamilies?: Record<string, string>;
+  /** Model families present in the scanned roots. */
+  families?: string[];
+  /** H3 render path is ready (checkpoint + text encoder + VAE). */
+  h3Ready?: boolean;
+  /** Ideogram 4.6 render path is ready. */
+  ideogramReady?: boolean;
+  /** Ideogram text encoder present. */
+  ideogramText?: boolean;
+  /** Ideogram VAE present. */
+  ideogramVae?: boolean;
 }
 
 export interface DoctorResult {
@@ -850,6 +868,8 @@ export interface Spec {
   lastFrame: string;
   refmods: { ref: string; strength?: number; copies?: number }[];
   prompt: { text: string; negative: string; fileMode: boolean };
+  /** Ideogram 4.6 prompt snapback and reference-size following. */
+  ideogram?: { snapback: "auto" | "on" | "off"; followRefSize: boolean };
   output: {
     dir: string;
     name: string;
@@ -1150,9 +1170,11 @@ export interface ModelEntry {
   engineLoadable?: boolean | null;
   /**
    * DiT only: `pruned` (all tela releases), `unpruned` (Comfy-Org shape,
-   * tela 0.5.21+), or `unsupported`. Absent for other roles.
+   * tela 0.5.21+), `ideogram4`, or `unsupported`. Absent for other roles.
    */
-  ditLayout?: "pruned" | "unpruned" | "unsupported" | null;
+  ditLayout?: "pruned" | "unpruned" | "ideogram4" | "unsupported" | null;
+  /** Which model family the file belongs to (`h3` / `ideogram4`). */
+  modelFamily?: "h3" | "ideogram4" | string;
   role: string;
   sizeBytes: number;
   precision: string;

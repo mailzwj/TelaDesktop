@@ -44,6 +44,7 @@ export function GeneratePage({
 
   const modesQuery = useModes();
   const spec = useWorkbench((state) => state.spec);
+  const ideogramMode = spec?.mode === "ideogram";
   const draftId = useWorkbench((state) => state.draftId);
   const dirty = useWorkbench((state) => state.dirty);
   const title = useWorkbench((state) => state.title);
@@ -455,12 +456,19 @@ export function GeneratePage({
             inputs={modeMeta?.inputs ?? null}
             modeLabel={modeMeta?.label ?? ""}
             promptRefs={promptRefs}
+            showPromptOnly={!ideogramMode}
+            showSizeInput={!ideogramMode}
           />
           <PromptEditor
             spec={spec}
             onChange={setSpec}
             notice={issues.find((issue) => issue.code === "V28_WINDOW_PROMPT_BEATS") ?? null}
             windowPlan={validation.data?.windowPlan ?? null}
+            showToolbar={!ideogramMode}
+            showOptimize={!ideogramMode}
+            showNegative={!ideogramMode}
+            showMeta={!ideogramMode}
+            mentions={!ideogramMode}
           />
         </div>
         <div className="workbench-col is-side">

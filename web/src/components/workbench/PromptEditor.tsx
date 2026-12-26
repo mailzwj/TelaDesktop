@@ -37,6 +37,7 @@ export function PromptEditor({
   showToolbar = true,
   showNegative = true,
   showMeta = true,
+  mentions = true,
   rows = 14,
   onOptimize,
 }: {
@@ -66,6 +67,8 @@ export function PromptEditor({
   showNegative?: boolean;
   /** Hide the character/field statistics and dialogue warning. */
   showMeta?: boolean;
+  /** Ideogram prompts are plain natural language: no `@` menu, no `<Picture N>` tags. */
+  mentions?: boolean;
   /** Initial visible height of the plain-text prompt box. */
   rows?: number;
   /**
@@ -239,17 +242,29 @@ export function PromptEditor({
           </p>
         )}
         {activeMode === "text" ? (
-          <MentionTextarea
-            spec={spec}
-            value={text}
-            onChangeText={(next) => setText(next)}
-            targetLabel="纯文本提示词"
-            className="input textarea prompt-textarea mono"
-            data-field="prompt.text"
-            placeholder="描述镜头、主体、动作、镜头语言与声音…"
-            spellCheck={false}
-            rows={rows}
-          />
+          mentions ? (
+            <MentionTextarea
+              spec={spec}
+              value={text}
+              onChangeText={(next) => setText(next)}
+              targetLabel="纯文本提示词"
+              className="input textarea prompt-textarea mono"
+              data-field="prompt.text"
+              placeholder="描述镜头、主体、动作、镜头语言与声音…"
+              spellCheck={false}
+              rows={rows}
+            />
+          ) : (
+            <textarea
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              className="input textarea prompt-textarea mono"
+              data-field="prompt.text"
+              placeholder="用英文自然语言描述画面…（不用 <Picture N> 标签，改用 first image / second image）"
+              spellCheck={false}
+              rows={rows}
+            />
+          )
         ) : activeMode === "beats" ? (
           <div className="beat-editor">
             <p className="muted small row gap-1">

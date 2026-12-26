@@ -21,7 +21,7 @@ import { Spinner } from "../ui";
 // preview, frame grabbing, mask overlay, before/after compare) that the
 // two-column workbench cannot host. It lives at `#/tools/inpaint`.
 const GROUPS: { title: string; ids: string[] }[] = [
-  { title: "核心模式", ids: ["t2v", "i2v", "fl2va-keyframes", "ref2va-multi", "image-16mp", "image-4-8mp"] },
+  { title: "核心模式", ids: ["t2v", "i2v", "fl2va-keyframes", "ref2va-multi", "image-16mp", "image-4-8mp", "ideogram"] },
   { title: "扩展视频", ids: ["ref2va-swap", "long-video", "pih3-fast"] },
   { title: "专业工具", ids: ["viggle-remake", "quantize"] },
 ];

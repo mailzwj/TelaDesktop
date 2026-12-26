@@ -54,15 +54,18 @@ export function roleOptions(
     const where = sameRoot ? "" : " · 外部目录";
     const unpruned = entry.role === "diffusion" && entry.ditLayout === "unpruned";
     const broken = entry.role === "diffusion" && entry.engineLoadable === false;
+    const ideogram = entry.role === "diffusion" && entry.modelFamily === "ideogram4";
     const warn = broken
       ? " · 引擎无法加载"
-      : unpruned
-        ? flags.supportsUnpruned === undefined
-          ? " · 未剪枝"
-          : flags.supportsUnpruned
-            ? " · 未剪枝（加载时投影）"
-            : " · 未剪枝（需 tela 0.5.21+）"
-        : "";
+      : ideogram
+        ? " · Ideogram 4.6"
+        : unpruned
+          ? flags.supportsUnpruned === undefined
+            ? " · 未剪枝"
+            : flags.supportsUnpruned
+              ? " · 未剪枝（加载时投影）"
+              : " · 未剪枝（需 tela 0.5.21+）"
+          : "";
     const label = bareName
       ? `${entry.name}${where}${warn}`
       : `${inner}${where}${warn}`;
