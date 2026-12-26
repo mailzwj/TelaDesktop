@@ -2085,14 +2085,31 @@ def test_ideogram_is_not_blocked_by_h3_checkpoint_loadable_rules(tmp_path: Path)
 
 
 def test_storyboard_shot_cap_uses_the_engine_limit() -> None:
-    shots = [{"prompt": f"shot {i}"} for i in range(65)]
-    spec = _spec({"mode": "storyboard", "storyboard": {"shots": shots}})
+    shots65 = [{"prompt": f"shot {i}"} for i in range(65)]
+    spec65 = _spec({"mode": "storyboard", "storyboard": {"shots": shots65}})
+    shots64 = [{"prompt": f"shot {i}"} for i in range(64)]
+    spec64 = _spec({"mode": "storyboard", "storyboard": {"shots": shots64}})
 
-    old = _codes(validate_spec(spec, ValidationContext(engine_version="0.5.22")))
+    old = _codes(validate_spec(spec65, ValidationContext(engine_version="0.5.22")))
     assert "V30_STORYBOARD_SHOT_CAP" not in old
 
-    new = _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1")))
+    unknown = _codes(validate_spec(spec65))
+    assert "V30_STORYBOARD_SHOT_CAP" not in unknown
+
+    new = _codes(validate_spec(spec65, ValidationContext(engine_version="0.6.1")))
     assert "V30_STORYBOARD_SHOT_CAP" in new
+
+    at_cap = _codes(validate_spec(spec64, ValidationContext(engine_version="0.6.1")))
+    assert "V30_STORYBOARD_SHOT_CAP" not in at_cap
+
+    # Version may arrive only through probed capabilities; that path must agree.
+    caps = _codes(
+        validate_spec(
+            spec65,
+            ValidationContext(capabilities={"version": "0.6.1", "flags": ["--shots"]}),
+        )
+    )
+    assert "V30_STORYBOARD_SHOT_CAP" in caps
 
 
 def test_primary_root_rule_downgrades_on_0_6_1(tmp_path: Path) -> None:
@@ -2129,3 +2146,48 @@ def test_primary_root_rule_downgrades_on_0_6_1(tmp_path: Path) -> None:
     )
     matches = [issue for issue in new if issue["code"] == "V22_MODEL_NAME_MISMATCH"]
     assert matches and all(issue["level"] == "warn" for issue in matches)
+    assert all("COMFYUI_MODELS" in issue["hint"] for issue in matches)
+    assert all("不跨根" not in issue["hint"] for issue in matches)
+
+
+def test_primary_root_scope_downgrades_on_0_6_1(tmp_path: Path) -> None:
+    """A text encoder sitting only in a secondary root becomes a warning."""
+    primary = tmp_path / "primary"
+    borrowed = tmp_path / "borrowed"
+    (primary / "diffusion_models").mkdir(parents=True)
+    (primary / "diffusion_models" / "minimax_h3_int4.safetensors").write_bytes(b"x" * 16)
+    (primary / "vae").mkdir()
+    (primary / "vae" / "minimax_h3_video_vae_int8_convrot.safetensors").write_bytes(
+        b"x" * 16
+    )
+    (borrowed / "text_encoders").mkdir(parents=True)
+    (borrowed / "text_encoders" / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors").write_bytes(
+        b"x" * 16
+    )
+    catalog = scan_models([primary, borrowed])
+    doctor_models = {"dir": str(primary), "textEncoder": False, "videoVaeDec": True}
+    spec = _spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "minimax_h3_int4.safetensors"},
+            "prompt": {"text": "hi"},
+        }
+    )
+    old = validate_spec(
+        spec,
+        ValidationContext(
+            engine_version="0.5.22", models=catalog, doctor_models=doctor_models
+        ),
+    )
+    old_matches = [issue for issue in old if issue["code"] == "V22_MODEL_ROOT_SCOPE"]
+    assert old_matches and all(issue["level"] == "block" for issue in old_matches)
+
+    new = validate_spec(
+        spec,
+        ValidationContext(engine_version="0.6.1", models=catalog, doctor_models=doctor_models),
+    )
+    new_matches = [issue for issue in new if issue["code"] == "V22_MODEL_ROOT_SCOPE"]
+    assert new_matches and all(issue["level"] == "warn" for issue in new_matches)
+    assert all("COMFYUI_MODELS" in issue["message"] for issue in new_matches)
+    assert all("不跨根" not in issue["hint"] for issue in new_matches)
+    assert all("不跨根" not in issue["message"] for issue in new_matches)

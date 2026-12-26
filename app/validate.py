@@ -1235,10 +1235,11 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
     fallback_supported = bool(version) and version_key(version) >= (0, 6, 1)
     level = "warn" if fallback_supported else "block"
     fallback_note = (
-        " tela 0.6.1+ 还会从 COMFYUI_MODELS 与 Hugging Face 缓存回退查找。"
+        "tela 0.6.1+ 还会从 COMFYUI_MODELS 与 Hugging Face 缓存回退查找。"
         if fallback_supported
         else ""
     )
+    note_suffix = f" {fallback_note}" if fallback_supported else ""
     catalog = ctx.models
     if not catalog:
         return
@@ -1263,20 +1264,34 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
             elsewhere = sorted(
                 {str(item.get("root") or "") for item in items if item.get("root")}
             )
-            _add(
-                issues,
-                "V22_MODEL_ROOT_SCOPE",
-                22,
-                level,
-                f"模型根里没有{label}：引擎只从模型根读取，不会使用 {'、'.join(elsewhere)} 中的同名文件",
-                field="model.checkpoint",
-                hint=(
+            if fallback_supported:
+                scope_message = (
+                    f"主模型根里没有{label}：文件只出现在 {', '.join(elsewhere)}；"
+                    "tela 0.6.1 会回退到 COMFYUI_MODELS / Hugging Face 缓存查找，可能仍能加载"
+                )
+                scope_hint = (
+                    f"优先把该文件复制或硬链接到 {primary}；"
+                    "不改也能尝试加载（0.6.1 回退查找）。"
+                )
+            else:
+                scope_message = (
+                    f"模型根里没有{label}：引擎只从模型根读取，"
+                    f"不会使用 {'、'.join(elsewhere)} 中的同名文件"
+                )
+                scope_hint = (
                     f"引擎按固定文件名从 {primary}\\"
                     f"{'text_encoders' if role == 'text_encoder' else 'vae'} 读取，"
                     "不递归子目录、也不跨根。把该文件复制或硬链接到模型根，"
                     "或把模型根直接指向含它的目录。"
                 )
-                + fallback_note,
+            _add(
+                issues,
+                "V22_MODEL_ROOT_SCOPE",
+                22,
+                level,
+                scope_message,
+                field="model.checkpoint",
+                hint=scope_hint,
                 fix={
                     "kind": "openSettings",
                     "label": "打开模型路径设置",
@@ -1316,18 +1331,25 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                     continue
                 names = "、".join(f"`{item['name']}`" for item in reachable[:3])
                 need = "、".join(f"`{name}`" for name in expected)
+                if fallback_supported:
+                    name_message = (
+                        f"主模型根里 {label} 的文件名与引擎期望的不一致；"
+                        "tela 0.6.1 会尝试回退查找，可能仍能加载"
+                    )
+                else:
+                    name_message = f"引擎找不到它要的{label}：模型根里虽然有文件，但文件名不匹配"
                 _add(
                     issues,
                     "V22_MODEL_NAME_MISMATCH",
                     22,
                     level,
-                    f"引擎找不到它要的{label}：模型根里虽然有文件，但文件名不匹配",
+                    name_message,
                     field="model.checkpoint",
                     hint=(
                         f"`{target}` 下有 {names}，但引擎只按固定文件名打开，需要 {need}。"
                         "重命名或补上该文件即可；引擎不做模糊匹配。"
                     )
-                    + fallback_note,
+                    + note_suffix,
                     fix={
                         "kind": "openSettings",
                         "label": "打开模型路径设置",
@@ -1341,27 +1363,56 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                 # one out (the wrong move leaves the user failing again).
                 if len(unreachable) == 1:
                     where = unreachable[0]["relPath"]
-                    hint = (
-                        f"`{where}` 不在引擎的查找路径上（仅认 `{target}` 顶层）。"
-                        f"把该文件移到 `{target}` 下再试。"
-                    )
+                    if fallback_supported:
+                        hint = (
+                            f"`{where}` 不在主根的查找路径上（仅认 `{target}` 顶层）。"
+                            f"把该文件移到 `{target}` 下再试。"
+                        )
+                    else:
+                        hint = (
+                            f"`{where}` 不在引擎的查找路径上（仅认 `{target}` 顶层）。"
+                            f"把该文件移到 `{target}` 下再试。"
+                        )
                 else:
                     sample = "、".join(f"`{item['relPath']}`" for item in unreachable[:3])
                     more = f" 等 {len(unreachable)} 个" if len(unreachable) > 3 else ""
-                    hint = (
-                        f"该角色的文件都不在引擎的查找路径上（如 {sample}{more}）。"
-                        f"引擎只认 `{target}` 顶层、按固定文件名查找，不递归子目录、也不跨根。"
-                        f"把引擎需要的那一个放到 `{target}` 下再试。"
+                    if fallback_supported:
+                        hint = (
+                            f"该角色的文件都不在主根的查找路径上（如 {sample}{more}）。"
+                            f"主根只认 `{target}` 顶层、按固定文件名查找，不递归子目录。"
+                            f"把引擎需要的那一个放到 `{target}` 下再试。"
+                        )
+                    else:
+                        hint = (
+                            f"该角色的文件都不在引擎的查找路径上（如 {sample}{more}）。"
+                            f"引擎只认 `{target}` 顶层、按固定文件名查找，不递归子目录、也不跨根。"
+                            f"把引擎需要的那一个放到 `{target}` 下再试。"
+                        )
+                if fallback_supported:
+                    message = (
+                        f"主模型根里没有引擎可用的{label}：文件位置或文件名不符合主根的查找规则；"
+                        "tela 0.6.1 会尝试回退查找，可能仍能加载"
                     )
-                message = f"引擎找不到它要的{label}：文件位置或文件名不符合引擎的查找规则"
+                else:
+                    message = f"引擎找不到它要的{label}：文件位置或文件名不符合引擎的查找规则"
             else:
-                message = f"引擎找不到它要的{label}：模型根里没有这类文件"
                 expected = ENGINE_FIXED_ASSETS.get(role, ())
                 need = f"（它需要 `{expected[0]}`）" if expected else ""
-                hint = (
-                    f"把引擎需要的{label}放进 `{target}`{need}。"
-                    "引擎按固定文件名查找，不递归子目录、也不跨根。"
-                )
+                if fallback_supported:
+                    message = (
+                        f"主模型根里没有引擎可用的{label}：主根里没有这类文件；"
+                        "tela 0.6.1 会尝试回退查找，可能仍能加载"
+                    )
+                    hint = (
+                        f"把引擎需要的{label}放进 `{target}`{need}。"
+                        "引擎优先按固定文件名在模型根查找。"
+                    )
+                else:
+                    message = f"引擎找不到它要的{label}：模型根里没有这类文件"
+                    hint = (
+                        f"把引擎需要的{label}放进 `{target}`{need}。"
+                        "引擎按固定文件名查找，不递归子目录、也不跨根。"
+                    )
             _add(
                 issues,
                 "V22_MODEL_NAME_MISMATCH",
@@ -1369,7 +1420,7 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
                 level,
                 message,
                 field="model.checkpoint",
-                hint=hint + fallback_note,
+                hint=hint + note_suffix,
                 fix={
                     "kind": "openSettings",
                     "label": "打开模型路径设置",
@@ -1722,7 +1773,7 @@ def _rule_storyboard(
     normalized, shot_issues = normalize_shots(shots)
     issues.extend(shot_issues)
     engine_version = str((ctx.capabilities or {}).get("version") or "")
-    shot_cap = storyboard_max_shots(engine_version or _engine_version_text(ctx))
+    shot_cap = storyboard_max_shots(_engine_version_text(ctx))
     if len(normalized) > shot_cap:
         _add(
             issues,
@@ -1731,7 +1782,7 @@ def _rule_storyboard(
             "block",
             f"当前引擎一次最多渲染 {shot_cap} 个镜头，故事板有 {len(normalized)} 镜",
             field="storyboard.shots",
-            hint="tela 0.6.1 把 --shots 上限降到 64；删掉多余的镜头，或把故事板拆成两块分别渲染。",
+            hint=f"当前引擎一次最多渲染 {shot_cap} 个镜头；删掉多余的镜头，或把故事板拆成两块分别渲染。",
         )
     old_engine = bool(engine_version) and not storyboard_supports_chain(engine_version)
     # Optional global refs are argv-level (``--ref`` next to ``--shots``), so a
