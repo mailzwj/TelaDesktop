@@ -103,6 +103,10 @@ export function OverviewPage({
   const modelsReady =
     typeof models?.ready === "boolean" ? models.ready : hasAnyRoleFile;
   const diffusionCount = models?.checkpoints?.length ?? 0;
+  const familyLabels = (models?.families ?? []).map((family) =>
+    family === "ideogram4" ? "Ideogram 4.6" : "H3",
+  );
+  const familyText = familyLabels.length ? familyLabels.join(" + ") : "";
   const engineReady = Boolean(engine.active?.exists);
   const pathsReady = Boolean(settings.resolved.models);
 
@@ -367,7 +371,9 @@ export function OverviewPage({
                 title="模型文件"
                 description={
                   modelsReady
-                    ? `${diffusionCount} 个 DiT · 文本编码器就绪`
+                    ? `${diffusionCount} 个 DiT · ${
+                        familyText ? `${familyText} 就绪` : "文本编码器就绪"
+                      }`
                     : (() => {
                         // Say what is actually missing instead of a blanket
                         // "没找到 DiT / 文本编码器".
@@ -375,9 +381,10 @@ export function OverviewPage({
                         if (!diffusionCount) missing.push("DiT");
                         if (!models?.textEncoder) missing.push("文本编码器");
                         const what = missing.length ? missing.join(" / ") : "模型";
+                        const need = familyText ? `（${familyText}）` : "";
                         return models?.dir
-                          ? `模型根 ${models.dir} 里还没有${what}；可在「资产」页的下载中心下载`
-                          : "尚未检测到模型；可在「资产」页的下载中心下载";
+                          ? `模型根 ${models.dir} 里还没有${what}${need}；可在「资产」页的下载中心下载`
+                          : `尚未检测到模型${need}；可在「资产」页的下载中心下载`;
                     })()
                 }
                 action={

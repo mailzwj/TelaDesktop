@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   TriangleAlert,
   Zap,
@@ -142,9 +143,14 @@ export function ParamsPanel({
     staleTime: 60_000,
   });
   const caps = capabilitiesQuery.data?.capabilities;
+  const isIdeogram = spec.mode === "ideogram";
   // Prefer the engine's own enum: a rolled-back 0.5.18 build rejects
   // `res_2s` / `dpmpp_*` at argument parsing.
-  const samplerOptions = caps?.samplers?.length ? caps.samplers : SAMPLERS;
+  const samplerOptions = isIdeogram
+    ? ["euler"]
+    : caps?.samplers?.length
+      ? caps.samplers
+      : SAMPLERS;
   // Prefer the probed help text: a build can report 0.5.22 without listing
   // `text=w4a16` (custom/forked build), and older caches have no field yet.
   const supportsW4a16 = caps?.textQuant
@@ -166,7 +172,8 @@ export function ParamsPanel({
     caps.latentUpscaler === true ||
     (caps.latentUpscaler === undefined &&
       compareVersion(caps.version, LATENT_MIN_ENGINE) >= 0);
-  const latentModeOk = !LATENT_BLOCKED_MODES.has(spec.mode) && !spec.mode.startsWith("image");
+  const latentModeOk =
+    !LATENT_BLOCKED_MODES.has(spec.mode) && !spec.mode.startsWith("image") && !isIdeogram;
   const dialOptions = modelsQuery.data?.models.dials ?? [];
   // "加速与显存" starts expanded: it holds the knobs users reach for first
   // (vram-budget, cuda-graph, ref-cache) plus audio and long-video window
@@ -186,7 +193,7 @@ export function ParamsPanel({
   const framesValid = isFrameGridValid(frames);
 
   // -- output geometry -------------------------------------------------
-  const isImageMode = spec.mode.startsWith("image");
+  const isImageMode = spec.mode.startsWith("image") || isIdeogram;
   const aspect = spec.output.aspect ?? null;
   const megapixels = Number.isFinite(spec.output.megapixels) ? (spec.output.megapixels as number) : null;
   // The backend owns width/height; when a draft predates the aspect control we
@@ -212,10 +219,10 @@ export function ParamsPanel({
         : null;
 
   const mpOptions = useMemo(() => {
-    const values: number[] = [...MEGAPIXEL_PRESETS];
+    const values: number[] = MEGAPIXEL_PRESETS.filter((value) => !isIdeogram || value <= 16);
     if (megapixels !== null && !values.includes(megapixels)) values.push(megapixels);
     return values.sort((a, b) => a - b);
-  }, [megapixels]);
+  }, [isIdeogram, megapixels]);
 
   const durationOptions = useMemo(
     () => Array.from({ length: DURATION_MAX - DURATION_MIN + 1 }, (_, index) => DURATION_MIN + index),
@@ -266,6 +273,11 @@ export function ParamsPanel({
       }
     });
   };
+
+  const followRefGeometry =
+    isIdeogram &&
+    spec.ideogram?.followRefSize !== false &&
+    (spec.refs ?? []).some((ref) => ref.kind === "image");
 
   // Every edit must be applied to the *current* spec, not the one captured when
   // this render was created. Two controls changed in the same tick (or one edit
@@ -408,7 +420,12 @@ export function ParamsPanel({
       })),
     [refmodsQuery.data],
   );
-  const showRefmods = spec.mode !== "refmod" && spec.mode !== "quantize";
+  const showRefmods = spec.mode !== "refmod" && spec.mode !== "quantize" && !isIdeogram;
+  const quantParts: readonly string[] = isIdeogram ? ["dit", "text"] : QUANT_PARTS;
+  const ideogramQuant: Record<string, readonly string[]> = {
+    dit: ["", "int8", "bf16"],
+    text: ["", "auto", "int8", "bf16"],
+  };
 
   const loraDialogValue =
     loraPicker?.index == null ? "" : (spec.model.loras[loraPicker.index]?.path ?? "");
@@ -481,31 +498,33 @@ export function ParamsPanel({
             error={modelsQuery.isError ? "模型扫描失败，可到设置里确认模型根。" : null}
           />
 
-          <div className="form-grid-2">
-            <label className="field" data-field="model.preset">
-              <span className="field-label">preset</span>
-              <Input value={spec.model.preset} onChange={(event) => setModel("preset", event.target.value)} placeholder="（可空）" spellCheck={false} />
-            </label>
-            <label className="field" data-field="model.imageVae">
-              <span className="field-label">image-vae</span>
-              <Select
-                className="mono"
-                value={spec.model.imageVae}
-                onChange={(event) => setModel("imageVae", event.target.value)}
-                aria-label="image-vae"
-              >
-                <option value="">（未选择）</option>
-                <option value="auto">auto</option>
-                <option value="off">off</option>
-                {withCurrent(vaeOptions, spec.model.imageVae).map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </Select>
-              <span className="field-hint">vae 目录 · {vaes.length} 个</span>
-            </label>
-          </div>
+          {!isIdeogram && (
+            <div className="form-grid-2">
+              <label className="field" data-field="model.preset">
+                <span className="field-label">preset</span>
+                <Input value={spec.model.preset} onChange={(event) => setModel("preset", event.target.value)} placeholder="（可空）" spellCheck={false} />
+              </label>
+              <label className="field" data-field="model.imageVae">
+                <span className="field-label">image-vae</span>
+                <Select
+                  className="mono"
+                  value={spec.model.imageVae}
+                  onChange={(event) => setModel("imageVae", event.target.value)}
+                  aria-label="image-vae"
+                >
+                  <option value="">（未选择）</option>
+                  <option value="auto">auto</option>
+                  <option value="off">off</option>
+                  {withCurrent(vaeOptions, spec.model.imageVae).map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </Select>
+                <span className="field-hint">vae 目录 · {vaes.length} 个</span>
+              </label>
+            </div>
+          )}
 
           <div className="field" data-field="model.loras">
             <div className="field-head">
@@ -611,6 +630,56 @@ export function ParamsPanel({
           />
         </div>
       </section>
+
+      {isIdeogram && (
+        <section className="wb-card" data-field="ideogram">
+          <header className="wb-card-head">
+            <Sparkles size={15} />
+            <h3>Ideogram</h3>
+          </header>
+          <div className="wb-card-body">
+            <div className="form-grid-2">
+              <label className="field" data-field="ideogram.snapback">
+                <span className="field-label">snapback</span>
+                <Select
+                  value={spec.ideogram?.snapback ?? "auto"}
+                  onChange={(event) =>
+                    patch((draft) => {
+                      draft.ideogram = {
+                        snapback: event.target.value as "auto" | "on" | "off",
+                        followRefSize: draft.ideogram?.followRefSize ?? true,
+                      };
+                    })
+                  }
+                >
+                  <option value="auto">auto（0–1 张跟随引擎默认，2–3 张关闭）</option>
+                  <option value="on">on（锁背景，改主体）</option>
+                  <option value="off">off（整体重绘，多图融合）</option>
+                </Select>
+                <span className="field-hint">
+                  自动：0/1 张参考不传 --snapback（引擎默认 on）；2–3 张自动传 --snapback off。
+                </span>
+              </label>
+              <div className="field" data-field="ideogram.followRefSize">
+                <span className="field-label">跟随参考图尺寸</span>
+                <Switch
+                  checked={spec.ideogram?.followRefSize !== false}
+                  onCheckedChange={(value) =>
+                    patch((draft) => {
+                      draft.ideogram = {
+                        snapback: draft.ideogram?.snapback ?? "auto",
+                        followRefSize: value,
+                      };
+                    })
+                  }
+                  label="followRefSize"
+                  description="有参考图时省略 --width/--height，由引擎按参考图 1 定尺寸。"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {showRefmods && (
         <section className="wb-card" data-field="refmods">
@@ -761,10 +830,12 @@ export function ParamsPanel({
                 ))}
               </Select>
             </label>
-            <label className="field" data-field="sampling.shift">
-              <span className="field-label">shift（V/A）</span>
-              <Input value={spec.sampling.shift} onChange={(event) => setSampling("shift", event.target.value)} placeholder="12/3" spellCheck={false} />
-            </label>
+            {!isIdeogram && (
+              <label className="field" data-field="sampling.shift">
+                <span className="field-label">shift（V/A）</span>
+                <Input value={spec.sampling.shift} onChange={(event) => setSampling("shift", event.target.value)} placeholder="12/3" spellCheck={false} />
+              </label>
+            )}
             <label className="field" data-field="sampling.steps">
               <span className="field-label">steps</span>
               <Input
@@ -782,13 +853,19 @@ export function ParamsPanel({
                 min={0}
                 value={spec.sampling.cfg}
                 onChange={(event) => setSampling("cfg", num(event.target.value, 1))}
+                disabled={isIdeogram}
               />
+              {isIdeogram && (
+                <span className="field-hint">CFG-free，固定 1.0；负面提示词不生效。</span>
+              )}
             </label>
           </div>
-          <label className="field" data-field="sampling.knots">
-            <span className="field-label">knots</span>
-            <Input value={spec.sampling.knots} onChange={(event) => setSampling("knots", event.target.value)} placeholder="（可空）" spellCheck={false} />
-          </label>
+          {!isIdeogram && (
+            <label className="field" data-field="sampling.knots">
+              <span className="field-label">knots</span>
+              <Input value={spec.sampling.knots} onChange={(event) => setSampling("knots", event.target.value)} placeholder="（可空）" spellCheck={false} />
+            </label>
+          )}
         </div>
       </section>
 
@@ -806,6 +883,7 @@ export function ParamsPanel({
                 value={aspect ?? ""}
                 onChange={(event) => applyGeometry(event.target.value, megapixels ?? 0.92)}
                 aria-label="宽高比"
+                disabled={followRefGeometry}
               >
                 {!aspect && <option value="">（自定义 size）</option>}
                 {ASPECTS.map((item) => (
@@ -822,6 +900,7 @@ export function ParamsPanel({
                 value={megapixels !== null ? String(megapixels) : ""}
                 onChange={(event) => applyGeometry(aspect ?? "16:9", Number(event.target.value))}
                 aria-label="像素预算"
+                disabled={followRefGeometry}
               >
                 {megapixels === null && <option value="">（自定义 size）</option>}
                 {mpOptions.map((value) => (
@@ -835,6 +914,10 @@ export function ParamsPanel({
               </span>
             </label>
           </div>
+
+          {followRefGeometry && (
+            <span className="field-hint">跟随参考图 1 的尺寸（由引擎决定，宽高选择已禁用）。</span>
+          )}
 
           <div className="form-grid-2">
             <label className="field" data-field="output.frames">
@@ -927,25 +1010,27 @@ export function ParamsPanel({
               </div>
               <span className="field-hint">-1 随机；0 仅对静图有意义。</span>
             </label>
-            <label className="field" data-field="output.crf">
-              <span className="field-label">crf / pix-fmt</span>
-              <div className="row gap-1">
-                <Input
-                  type="number"
-                  min={0}
-                  max={51}
-                  value={spec.output.crf}
-                  onChange={(event) => setOutput("crf", num(event.target.value, 16))}
-                />
-                <Select value={spec.output.pixFmt} onChange={(event) => setOutput("pixFmt", event.target.value)}>
-                  {PIX_FMTS.map((fmt) => (
-                    <option key={fmt} value={fmt}>
-                      {fmt}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </label>
+            {!isIdeogram && (
+              <label className="field" data-field="output.crf">
+                <span className="field-label">crf / pix-fmt</span>
+                <div className="row gap-1">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={51}
+                    value={spec.output.crf}
+                    onChange={(event) => setOutput("crf", num(event.target.value, 16))}
+                  />
+                  <Select value={spec.output.pixFmt} onChange={(event) => setOutput("pixFmt", event.target.value)}>
+                    {PIX_FMTS.map((fmt) => (
+                      <option key={fmt} value={fmt}>
+                        {fmt}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </label>
+            )}
             <label className="field" data-field="output.metadata">
               <span className="field-label">渲染元数据</span>
               <Select
@@ -1131,9 +1216,13 @@ export function ParamsPanel({
         </header>
         <div className="wb-card-body">
           <div className="quant-grid">
-            {QUANT_PARTS.map((part) => {
+            {quantParts.map((part) => {
               const current = spec.quant[part] ?? "";
-              const options = QUANT_OPTIONS[part].filter((value) => value !== "w4a16" || supportsW4a16);
+              const base =
+                isIdeogram && ideogramQuant[part]
+                  ? ideogramQuant[part]
+                  : QUANT_OPTIONS[part as keyof typeof QUANT_OPTIONS];
+              const options = base.filter((value) => value !== "w4a16" || supportsW4a16);
               // Keep a value from an old draft (or an older engine) visible
               // instead of rendering a blank select while still submitting it.
               const values = current && !options.includes(current) ? [...options, current] : options;
@@ -1181,87 +1270,97 @@ export function ParamsPanel({
                   ))}
                 </Select>
               </label>
-              <label className="field" data-field="audio.mode">
-                <span className="field-label">audio</span>
-                <Select
-                  value={spec.audio.mode}
-                  onChange={(event) =>
-                    patch((draft) => {
-                      draft.audio.mode = event.target.value as Spec["audio"]["mode"];
-                    })
-                  }
-                >
-                  {AUDIO_MODES.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              {spec.audio.mode === "file" && (
-                <label className="field" data-field="audio.path">
-                  <span className="field-label">外部音频</span>
-                  <PathPicker
-                    kind="file"
-                    value={spec.audio.path}
-                    onChange={(value) =>
-                      patch((draft) => {
-                        draft.audio.path = value;
-                      })
-                    }
-                    filters={[{ label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a" }]}
-                  />
-                </label>
+              {!isIdeogram && (
+                <>
+                  <label className="field" data-field="audio.mode">
+                    <span className="field-label">audio</span>
+                    <Select
+                      value={spec.audio.mode}
+                      onChange={(event) =>
+                        patch((draft) => {
+                          draft.audio.mode = event.target.value as Spec["audio"]["mode"];
+                        })
+                      }
+                    >
+                      {AUDIO_MODES.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  {spec.audio.mode === "file" && (
+                    <label className="field" data-field="audio.path">
+                      <span className="field-label">外部音频</span>
+                      <PathPicker
+                        kind="file"
+                        value={spec.audio.path}
+                        onChange={(value) =>
+                          patch((draft) => {
+                            draft.audio.path = value;
+                          })
+                        }
+                        filters={[{ label: "音频", pattern: "*.wav;*.mp3;*.flac;*.m4a" }]}
+                      />
+                    </label>
+                  )}
+                </>
               )}
             </div>
-            <div className="form-grid-2">
-              {[
-                ["windowFrames", "window-frames"],
-                ["windowOverlap", "window-overlap"],
-                ["windowBlend", "window-blend"],
-                ["windowRope", "window-rope"],
-              ].map(([key, label]) => (
-                <label key={key} className="field" data-field={`memory.${key}`}>
-                  <span className="field-label mono">{label}</span>
-                  <Input
-                    value={String(spec.memory[key] ?? "")}
-                    onChange={(event) => setMemory(key, event.target.value || undefined)}
-                    placeholder="（可空）"
-                    spellCheck={false}
-                  />
-                </label>
-              ))}
-            </div>
-            <div className="form-grid-2">
-              {[
-                ["refTokens", "ref-tokens"],
-                ["qkvChunk", "qkv-chunk"],
-                ["refVlmDrop", "ref-vlm-drop"],
-                ["refMask", "ref-mask"],
-              ].map(([key, label]) => (
-                <label key={key} className="field" data-field={`accel.${key}`}>
-                  <span className="field-label mono">{label}</span>
-                  <Input
-                    value={String(spec.accel[key] ?? "")}
-                    onChange={(event) => setAccel(key, event.target.value || undefined)}
-                    placeholder="（可空）"
-                    spellCheck={false}
-                  />
-                </label>
-              ))}
-            </div>
+            {!isIdeogram && (
+              <div className="form-grid-2">
+                {[
+                  ["windowFrames", "window-frames"],
+                  ["windowOverlap", "window-overlap"],
+                  ["windowBlend", "window-blend"],
+                  ["windowRope", "window-rope"],
+                ].map(([key, label]) => (
+                  <label key={key} className="field" data-field={`memory.${key}`}>
+                    <span className="field-label mono">{label}</span>
+                    <Input
+                      value={String(spec.memory[key] ?? "")}
+                      onChange={(event) => setMemory(key, event.target.value || undefined)}
+                      placeholder="（可空）"
+                      spellCheck={false}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+            {!isIdeogram && (
+              <div className="form-grid-2">
+                {[
+                  ["refTokens", "ref-tokens"],
+                  ["qkvChunk", "qkv-chunk"],
+                  ["refVlmDrop", "ref-vlm-drop"],
+                  ["refMask", "ref-mask"],
+                ].map(([key, label]) => (
+                  <label key={key} className="field" data-field={`accel.${key}`}>
+                    <span className="field-label mono">{label}</span>
+                    <Input
+                      value={String(spec.accel[key] ?? "")}
+                      onChange={(event) => setAccel(key, event.target.value || undefined)}
+                      placeholder="（可空）"
+                      spellCheck={false}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
             <Switch
               checked={spec.accel.cudaGraph === true}
               onCheckedChange={(value) => setAccel("cudaGraph", value ? true : undefined)}
               label="CUDA Graph"
               description="固定形状时更快，改尺寸或帧数后首次会重建。"
             />
-            <Switch
-              checked={spec.accel.refCache === true}
-              onCheckedChange={(value) => setAccel("refCache", value ? true : undefined)}
-              label="参考缓存（ref-cache）"
-              description="多任务复用同一参考编码结果。"
-            />
+            {!isIdeogram && (
+              <Switch
+                checked={spec.accel.refCache === true}
+                onCheckedChange={(value) => setAccel("refCache", value ? true : undefined)}
+                label="参考缓存（ref-cache）"
+                description="多任务复用同一参考编码结果。"
+              />
+            )}
           </div>
         )}
       </section>
@@ -1277,7 +1376,7 @@ export function ParamsPanel({
         </header>
         {showExpert && (
           <div className="wb-card-body">
-            {supportsExtend && (
+            {supportsExtend && !isIdeogram && (
               <div className="field" data-field="extend">
                 <span className="field-label">续写（--extend）</span>
                 {(spec.extend ?? []).map((item, index) => (
@@ -1394,7 +1493,7 @@ export function ParamsPanel({
                 />
               </div>
             )}
-            {supportsGuidance && (
+            {supportsGuidance && !isIdeogram && (
               <label className="field" data-field="sampling.guidance">
                 <span className="field-label">guidance</span>
                 <Input
@@ -1406,7 +1505,7 @@ export function ParamsPanel({
                 <span className="field-hint">非 off / linear 时要求 cfg &gt; 1.0。</span>
               </label>
             )}
-            {supportsSlg && (
+            {supportsSlg && !isIdeogram && (
               <label className="field" data-field="sampling.slg">
                 <span className="field-label">slg</span>
                 <Input
@@ -1418,7 +1517,7 @@ export function ParamsPanel({
                 <span className="field-hint">块索引 0..49，可带 scale / range / rescale。</span>
               </label>
             )}
-            {supportsDials && (
+            {supportsDials && !isIdeogram && (
               <div className="field" data-field="dials">
                 <span className="field-label">dials（steering vectors）</span>
                 <datalist id="dial-options">

@@ -66,6 +66,7 @@ const MODE_EMPTY_HINT: Record<string, string> = {
   "long-video": "参考图可选；长视频的分镜靠提示词按窗口分段。",
   "image-16mp": "参考图可选；高分辨率静图渲染更久、更容易 OOM。",
   "image-4-8mp": "参考图可选；适合快速迭代构图。",
+  ideogram: "0 张参考图 = 文生图；1–3 张 = 编辑。多图融合建议关闭 snapback。",
 };
 
 type DropTarget =
@@ -267,6 +268,7 @@ export function AssetSlots({
           const existing = new Set(nextRefs.map((ref) => ref.path.toLowerCase()));
           let duplicates = 0;
           let invalid = 0;
+          let overflow = 0;
           let added = 0;
           for (const asset of probed.assets) {
             if (!asset.exists || !asset.kind) {
@@ -275,6 +277,14 @@ export function AssetSlots({
             }
             if (existing.has(asset.path.toLowerCase())) {
               duplicates += 1;
+              continue;
+            }
+            if (spec.mode === "ideogram" && asset.kind !== "image") {
+              invalid += 1;
+              continue;
+            }
+            if (spec.mode === "ideogram" && nextRefs.length >= 3) {
+              overflow += 1;
               continue;
             }
             existing.add(asset.path.toLowerCase());
@@ -290,6 +300,8 @@ export function AssetSlots({
           if (added === 0) {
             if (duplicates > 0) {
               toast.info("没有新增素材", `已跳过 ${duplicates} 个已在素材槽中的文件。`);
+            } else if (overflow > 0) {
+              toast.warn("参考图已达上限", "Ideogram 最多 3 张参考图。");
             } else {
               toast.warn("没有可添加的素材", "拖入的文件不是图片、视频或音频。");
             }
@@ -304,6 +316,9 @@ export function AssetSlots({
           }
           if (invalid > 0) {
             toast.warn(`已跳过 ${invalid} 个不支持的文件`);
+          }
+          if (overflow > 0) {
+            toast.warn(`Ideogram 最多 3 张参考图，已跳过 ${overflow} 张`);
           }
           return true;
         }
@@ -376,14 +391,28 @@ export function AssetSlots({
       const latest = getLatest() ?? spec;
       const existing = new Set(latest.refs.map((ref) => ref.path.toLowerCase()));
       const additions: { item: LibraryItem; kind: "image" | "video" | "audio" }[] = [];
+      let invalid = 0;
+      let overflow = 0;
       for (const item of items) {
         if (item.kind !== "image" && item.kind !== "video" && item.kind !== "audio") continue;
         if (!item.exists || existing.has(item.path.toLowerCase())) continue;
+        if (spec.mode === "ideogram" && item.kind !== "image") {
+          invalid += 1;
+          continue;
+        }
+        if (spec.mode === "ideogram" && latest.refs.length + additions.length >= 3) {
+          overflow += 1;
+          continue;
+        }
         existing.add(item.path.toLowerCase());
         additions.push({ item, kind: item.kind });
       }
       if (additions.length === 0) {
-        toast.info("没有可添加的作品", "已选作品可能已在素材槽里，或文件已被移动 / 删除。");
+        if (overflow > 0) {
+          toast.warn("参考图已达上限", "Ideogram 最多 3 张参考图。");
+        } else {
+          toast.info("没有可添加的作品", "已选作品可能已在素材槽里，或文件已被移动 / 删除。");
+        }
         return;
       }
       // Seed the probe cache from the library row so the new rows show
@@ -413,6 +442,12 @@ export function AssetSlots({
       }
       onChange({ ...latest, refs: nextRefs.map((ref, index) => ({ ...ref, id: `r${index + 1}` })) });
       toast.success(`已从作品库添加 ${additions.length} 项素材`, "顺序即参考编号顺序");
+      if (invalid > 0) {
+        toast.warn(`已跳过 ${invalid} 个非图片素材`);
+      }
+      if (overflow > 0) {
+        toast.warn(`Ideogram 最多 3 张参考图，已跳过 ${overflow} 张`);
+      }
     },
     [defaultSizeExpr, getLatest, onChange, spec],
   );
