@@ -13,6 +13,7 @@ from .refmods import DTYPES as REFMOD_DTYPES
 from .refmods import MAX_CONCEPT as MAX_REFMOD_CONCEPT
 from .refmods import MAX_DESCRIPTION as MAX_REFMOD_DESCRIPTION
 from .refmods import MAX_REFMOD_FRAMES, MAX_REFMOD_SECONDS
+from .util import version_key
 
 SPEC_VERSION = 1
 FRAME_STEP = 17
@@ -39,11 +40,22 @@ MAX_CRF = 51  # tela render --crf <0..51>
 # A storyboard is one render; each shot costs a prompt encode, so the list is
 # capped well below anything that would take days to finish.
 MAX_STORYBOARD_SHOTS = 100
+SHOT_CAP_STORYBOARD_0_6_1 = 64
+
+
+def storyboard_max_shots(engine_version: str | None) -> int:
+    """Stories per ``--shots`` call: tela 0.6.1 lowered its cap to 64."""
+    if engine_version and version_key(str(engine_version)) >= (0, 6, 1):
+        return SHOT_CAP_STORYBOARD_0_6_1
+    return MAX_STORYBOARD_SHOTS
+
 
 # Upper bound for integers left in passthrough sections so the planned JSON
 # response (``json.dumps(..., allow_nan=False)``) always stays encodable.
 MAX_JSON_INT = 2**53 - 1
 _JSON_MAX_DEPTH = 64
+
+IDEOGRAM_MODE = "ideogram"
 
 MODE_IDS: tuple[str, ...] = (
     "ref2va-swap",
@@ -53,6 +65,7 @@ MODE_IDS: tuple[str, ...] = (
     "fl2va-keyframes",
     "image-16mp",
     "image-4-8mp",
+    "ideogram",
     "pih3-fast",
     "viggle-remake",
     "long-video",
@@ -65,7 +78,7 @@ MODE_IDS: tuple[str, ...] = (
 )
 
 IMAGE_MODES = frozenset({"image-16mp", "image-4-8mp"})
-VIDEO_MODES = frozenset(MODE_IDS) - IMAGE_MODES - {"refmod", "quantize", "dub"}
+VIDEO_MODES = frozenset(MODE_IDS) - IMAGE_MODES - {"refmod", "quantize", "dub", IDEOGRAM_MODE}
 
 # Mode a fresh workbench opens on, and the fallback whenever a request omits
 # ``mode``. Kept as one constant so the UI (``web/src/lib/spec.ts``), the API
@@ -124,6 +137,14 @@ MODE_META: dict[str, dict[str, Any]] = {
     "image-4-8mp": {
         "label": "4–8 MP 静图",
         "description": "中等分辨率静图，适合快速迭代。",
+        "output": "png",
+        "p0": False,
+        "requires": ["checkpoint", "prompt"],
+        "inputs": ["refs"],
+    },
+    "ideogram": {
+        "label": "Ideogram 4.6 图像",
+        "description": "9.3B 流匹配图像模型：0 张参考图文生图，1–3 张参考图编辑。",
         "output": "png",
         "p0": False,
         "requires": ["checkpoint", "prompt"],
@@ -591,6 +612,7 @@ def _base_spec() -> dict[str, Any]:
         "replay": {"from": ""},
         "extend": [],
         "extendFollowSource": False,
+        "ideogram": {"snapback": "auto", "followRefSize": True},
         "dub": {"source": ""},
         "viggle": {"pins": "", "keyframeUntil": None, "remake": False},
         "advanced": {"extraArgs": []},
@@ -675,6 +697,24 @@ def default_spec(mode: str = DEFAULT_MODE) -> dict[str, Any]:
         spec["audio"] = {"mode": "none", "path": ""}
         spec["quant"] = {"dit": "w4a8"}
         spec["inpaint"] = dict(INPAINT_DEFAULTS)
+    elif mode == IDEOGRAM_MODE:
+        # PNG single-frame image model. 1.048576 MP is exactly 1024x1024 at 1:1;
+        # the generic 1.0 MP preset snaps to 992x992 instead.
+        out = spec["output"]
+        out.pop("durationS", None)
+        out.update(
+            {
+                "frames": 1,
+                "aspect": "1:1",
+                "megapixels": 1.048576,
+                "format": "png",
+            }
+        )
+        spec["sampling"].update(
+            {"sampler": "euler", "steps": 12, "cfg": 1.0, "shift": "", "knots": ""}
+        )
+        spec["audio"] = {"mode": "none", "path": ""}
+        spec["quant"] = {"dit": "int8", "text": "int8"}
     elif mode == "refmod":
         # A RefMod is a single encoded artefact, not a clip: frames/duration on
         # ``output`` are irrelevant. ``refmod.frames`` is the number of frames
@@ -812,6 +852,7 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     issues: list[dict[str, Any]] = []
     spec["specVersion"] = SPEC_VERSION
     spec["mode"] = mode
+    is_ideogram = mode == IDEOGRAM_MODE
 
     engine = _as_dict(spec.get("engine"))
     spec["engine"] = {"version": _as_str(engine.get("version"), "")}
@@ -825,6 +866,11 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "dwdAdapter": _as_str(model.get("dwdAdapter"), default_model["dwdAdapter"]),
         "imageVae": _as_str(model.get("imageVae"), default_model["imageVae"]),
     }
+    if is_ideogram:
+        # An image model loads neither H3 presets nor H3 image/audio VAEs.
+        spec["model"]["preset"] = ""
+        spec["model"]["imageVae"] = ""
+        spec["model"]["dwdAdapter"] = ""
     if _is_low_precision(spec["model"]["checkpoint"]):
         for lora in spec["model"]["loras"]:
             if lora.get("path") and lora["path"] != "none" and not lora.get("mode"):
@@ -928,7 +974,9 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
 
     # Duration drives the frame count: the UI picks seconds, the spec stores the
     # resulting 17k+5 frame count so the command line stays explicit.
-    if mode in IMAGE_MODES:
+    if is_ideogram:
+        out.pop("durationS", None)
+    elif mode in IMAGE_MODES:
         out.pop("durationS", None)
     elif "durationS" in raw_out:
         duration = _as_float(raw_out.get("durationS"), 0)
@@ -945,7 +993,9 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     default_frames = _as_int(default_out.get("frames"), 73)
     frames = _as_int(out.get("frames"), default_frames)
     frames = min(max(frames, 0), MAX_FRAMES)
-    fixed_frames = 1 if (mode in IMAGE_MODES or inpaint_single_frame) else snap_frames(frames)
+    fixed_frames = (
+        1 if (mode in IMAGE_MODES or is_ideogram or inpaint_single_frame) else snap_frames(frames)
+    )
     if fixed_frames != frames and not inpaint_single_frame:
         issues.append(
             make_issue(
@@ -1050,8 +1100,11 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out["pixFmt"] = _as_str(out.get("pixFmt"), _as_str(default_out.get("pixFmt"), "yuv420p"))
     metadata = _as_str(out.get("metadata"), "embed").strip().lower()
     out["metadata"] = metadata if metadata in {"embed", "none"} else "embed"
-    output_format = _as_str(out.get("format"), "mp4").strip().lower()
-    out["format"] = output_format if output_format in {"mp4", "wav", "flac", "mp3"} else "mp4"
+    if is_ideogram:
+        out["format"] = "png"
+    else:
+        output_format = _as_str(out.get("format"), "mp4").strip().lower()
+        out["format"] = output_format if output_format in {"mp4", "wav", "flac", "mp3"} else "mp4"
     spec["output"] = out
 
     default_sampling = defaults["sampling"]
@@ -1134,6 +1187,15 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "mode": audio_mode,
         "path": _as_str(audio.get("path"), _as_str(defaults["audio"].get("path"), "")),
     }
+
+    if is_ideogram:
+        spec["audio"] = {"mode": "none", "path": ""}
+        ideogram_raw = _as_dict(spec.get("ideogram"))
+        snapback = _as_str(ideogram_raw.get("snapback"), "auto").strip().lower()
+        spec["ideogram"] = {
+            "snapback": snapback if snapback in {"auto", "on", "off"} else "auto",
+            "followRefSize": ideogram_raw.get("followRefSize") is not False,
+        }
 
     if mode == "inpaint":
         assert input_inpaint is not None

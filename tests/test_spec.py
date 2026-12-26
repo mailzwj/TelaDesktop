@@ -924,3 +924,64 @@ def test_non_inpaint_mode_tolerates_null_and_list_inpaint() -> None:
     for raw in (None, []):
         spec, _ = prepare_spec({"mode": "t2v", "inpaint": raw})
         assert spec["inpaint"] == {}
+
+
+def test_default_spec_ideogram_is_single_frame_png() -> None:
+    spec = default_spec("ideogram")
+    assert spec["ideogram"] == {"snapback": "auto", "followRefSize": True}
+    out = spec["output"]
+    assert out["frames"] == 1
+    assert "durationS" not in out
+    assert out["format"] == "png"
+    assert (out["width"], out["height"]) == (1024, 1024)
+    assert spec["sampling"]["sampler"] == "euler"
+    assert spec["sampling"]["steps"] == 12
+    assert spec["sampling"]["cfg"] == 1.0
+    assert spec["sampling"]["shift"] == ""
+    assert spec["sampling"]["knots"] == ""
+    assert spec["quant"] == {"dit": "int8", "text": "int8"}
+    assert spec["audio"] == {"mode": "none", "path": ""}
+    assert spec["model"]["preset"] == ""
+    assert spec["model"]["imageVae"] == ""
+    assert mode_inputs("ideogram") == ["refs"]
+
+
+def test_prepare_ideogram_forces_image_only_fields() -> None:
+    spec, _issues = prepare_spec(
+        {
+            "mode": "ideogram",
+            "output": {
+                "frames": 73,
+                "durationS": 5,
+                "format": "mp4",
+                "aspect": "1:1",
+                "megapixels": 1.048576,
+            },
+            "audio": {"mode": "generate"},
+            "model": {
+                "checkpoint": "ideogram_4.6_int8_convrot.safetensors",
+                "preset": "default.txt",
+                "imageVae": "auto",
+                "dwdAdapter": "d.safetensors",
+            },
+            "sampling": {"sampler": "euler", "steps": 12, "cfg": 1.0},
+            "ideogram": {"snapback": "bogus", "followRefSize": False},
+        }
+    )
+    assert spec["output"]["frames"] == 1
+    assert "durationS" not in spec["output"]
+    assert spec["output"]["format"] == "png"
+    assert (spec["output"]["width"], spec["output"]["height"]) == (1024, 1024)
+    assert spec["audio"]["mode"] == "none"
+    assert spec["model"]["preset"] == ""
+    assert spec["model"]["imageVae"] == ""
+    assert spec["model"]["dwdAdapter"] == ""
+    assert spec["ideogram"] == {"snapback": "auto", "followRefSize": False}
+
+
+def test_storyboard_max_shots_follows_the_engine_version() -> None:
+    from app.spec import storyboard_max_shots
+
+    assert storyboard_max_shots("0.5.22") == 100
+    assert storyboard_max_shots("0.6.1") == 64
+    assert storyboard_max_shots("") == 100
