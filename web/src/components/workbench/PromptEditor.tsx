@@ -106,7 +106,10 @@ export function PromptEditor({
   // 分窗编辑只在真的分窗（≥2 个窗口）时有意义；模式切走或关窗后自动退回纯文本。
   const windows = windowPlan?.windows ?? 0;
   const canEditBeats = windows >= 2;
-  const activeMode: Mode = mode === "beats" && !canEditBeats ? "text" : mode;
+  // `mentions === false` (Ideogram) has no sections/beats editor at all: force
+  // plain text so a tab selected on an H3 mode cannot survive the switch.
+  const activeMode: Mode =
+    !mentions || (mode === "beats" && !canEditBeats) ? "text" : mode;
 
   // Edit against the live spec, not this render's snapshot: a section edit while
   // a validation response is being adopted would otherwise resurrect old text.

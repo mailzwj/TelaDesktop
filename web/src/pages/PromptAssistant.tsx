@@ -32,10 +32,15 @@ export function PromptAssistantPage({ onNavigate }: { onNavigate: (hash: string)
         spec={null}
         onOpenSettings={() => onNavigate("#/settings/prompt")}
         onApply={async (text) => {
-          const ok = await applyPromptToWorkbench(text);
-          if (ok) {
+          const result = await applyPromptToWorkbench(text);
+          if (result.ok) {
             toast.success("提示词已写入主草稿", "已跳转到工作台；模式与素材未改动");
             onNavigate("#/generate");
+          } else if (result.reason === "ideogram") {
+            toast.error(
+              "Ideogram 草稿使用自然语言提示词",
+              "H3 提示词助手的结果不会写入 ideogram 草稿；请在工作台手写提示词",
+            );
           } else {
             toast.error("没有可写入的草稿", "请先打开工作台创建或载入草稿");
           }

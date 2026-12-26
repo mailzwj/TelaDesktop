@@ -180,13 +180,21 @@ export function GeneratePage({
         setRecommended(result.spec);
         // Re-read: the user may have edited while the request was in flight.
         const current = useWorkbench.getState().spec ?? base;
+        // Ideogram hides the H3-only controls (`promptOnly` / ref sizes, frame
+        // slots, negative prompt), so leaving their values behind would block
+        // validation with no in-place fix; drop them when entering that mode.
+        const enteringIdeogram = mode === "ideogram";
         // Keep assets + prompt; take the mode's sampling/output/quant defaults.
         setSpec({
           ...result.spec,
-          refs: current.refs,
-          firstFrame: current.firstFrame,
-          lastFrame: current.lastFrame,
-          prompt: current.prompt,
+          refs: enteringIdeogram
+            ? current.refs.map((ref) => ({ id: ref.id, kind: ref.kind, path: ref.path }))
+            : current.refs,
+          firstFrame: enteringIdeogram ? "" : current.firstFrame,
+          lastFrame: enteringIdeogram ? "" : current.lastFrame,
+          prompt: enteringIdeogram
+            ? { ...current.prompt, negative: "" }
+            : current.prompt,
           model: { ...result.spec.model, checkpoint: current.model.checkpoint, loras: current.model.loras },
           output: { ...result.spec.output, dir: current.output.dir, name: current.output.name, seed: current.output.seed },
         });

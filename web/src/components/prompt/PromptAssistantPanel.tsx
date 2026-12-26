@@ -971,8 +971,9 @@ export function PromptAssistantPanel({
               )}
               {unsupported && (
                 <InlineAlert tone="warn" title="当前模式暂不支持">
-                  长视频分窗、故事板逐镜、静图与局部重绘不在本版范围；可在工具中心
-                  `#/tools/prompt` 单独生成 H3 提示词后手动拆分。
+                  长视频分窗、故事板逐镜、静图（含 Ideogram 4.6）与局部重绘不在本版范围；
+                  Ideogram 4.6 请直接手写英文自然语言提示词；其余模式可在工具中心{" "}
+                  <code className="mono">#/tools/prompt</code> 单独生成 H3 提示词后手动拆分。
                 </InlineAlert>
               )}
               <div className="pa-step-actions">
@@ -1095,8 +1096,9 @@ export function PromptAssistantPanel({
             </div>
             {unsupported && (
               <InlineAlert tone="warn" title="当前模式暂不支持">
-                长视频分窗、故事板逐镜、静图与局部重绘不在本版范围；可在工具中心
-                `#/tools/prompt` 单独生成 H3 提示词后手动拆分。
+                长视频分窗、故事板逐镜、静图（含 Ideogram 4.6）与局部重绘不在本版范围；
+                Ideogram 4.6 请直接手写英文自然语言提示词；其余模式可在工具中心{" "}
+                <code className="mono">#/tools/prompt</code> 单独生成 H3 提示词后手动拆分。
               </InlineAlert>
             )}
           </div>
