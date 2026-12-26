@@ -302,6 +302,8 @@ export function AssetSlots({
               toast.info("没有新增素材", `已跳过 ${duplicates} 个已在素材槽中的文件。`);
             } else if (overflow > 0) {
               toast.warn("参考图已达上限", "Ideogram 最多 3 张参考图。");
+            } else if (invalid > 0 && spec.mode === "ideogram") {
+              toast.warn("Ideogram 参考图只接受图片", "请选择 0–3 张图片作为参考。");
             } else {
               toast.warn("没有可添加的素材", "拖入的文件不是图片、视频或音频。");
             }
@@ -410,6 +412,8 @@ export function AssetSlots({
       if (additions.length === 0) {
         if (overflow > 0) {
           toast.warn("参考图已达上限", "Ideogram 最多 3 张参考图。");
+        } else if (invalid > 0 && spec.mode === "ideogram") {
+          toast.warn("Ideogram 参考图只接受图片", "请选择 0–3 张图片作为参考。");
         } else {
           toast.info("没有可添加的作品", "已选作品可能已在素材槽里，或文件已被移动 / 删除。");
         }

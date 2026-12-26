@@ -103,10 +103,18 @@ export function OverviewPage({
   const modelsReady =
     typeof models?.ready === "boolean" ? models.ready : hasAnyRoleFile;
   const diffusionCount = models?.checkpoints?.length ?? 0;
-  const familyLabels = (models?.families ?? []).map((family) =>
+  const presentFamilyLabels = (models?.families ?? []).map((family) =>
     family === "ideogram4" ? "Ideogram 4.6" : "H3",
   );
-  const familyText = familyLabels.length ? familyLabels.join(" + ") : "";
+  const hasReadyFlags = models?.h3Ready !== undefined || models?.ideogramReady !== undefined;
+  const readyFamilyLabels = hasReadyFlags
+    ? [
+        ...(models?.h3Ready ? ["H3"] : []),
+        ...(models?.ideogramReady ? ["Ideogram 4.6"] : []),
+      ]
+    : presentFamilyLabels;
+  const familyText = presentFamilyLabels.join(" + ");
+  const readyFamilyText = readyFamilyLabels.join(" + ");
   const engineReady = Boolean(engine.active?.exists);
   const pathsReady = Boolean(settings.resolved.models);
 
@@ -372,7 +380,7 @@ export function OverviewPage({
                 description={
                   modelsReady
                     ? `${diffusionCount} 个 DiT · ${
-                        familyText ? `${familyText} 就绪` : "文本编码器就绪"
+                        readyFamilyText ? `${readyFamilyText} 就绪` : "文本编码器就绪"
                       }`
                     : (() => {
                         // Say what is actually missing instead of a blanket
@@ -380,6 +388,13 @@ export function OverviewPage({
                         const missing: string[] = [];
                         if (!diffusionCount) missing.push("DiT");
                         if (!models?.textEncoder) missing.push("文本编码器");
+                        if (models?.families?.includes("ideogram4")) {
+                          if (models?.ideogramText === false) {
+                            if (!models?.textEncoder) missing[missing.length - 1] = "Qwen3-VL-8B 文本编码器";
+                            else missing.push("Qwen3-VL-8B 文本编码器");
+                          }
+                          if (models?.ideogramVae === false) missing.push("Flux.2 VAE");
+                        }
                         const what = missing.length ? missing.join(" / ") : "模型";
                         const need = familyText ? `（${familyText}）` : "";
                         return models?.dir

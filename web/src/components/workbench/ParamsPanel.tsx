@@ -274,10 +274,12 @@ export function ParamsPanel({
     });
   };
 
+  const imageRefCount = (spec.refs ?? []).filter((ref) => ref.kind === "image").length;
   const followRefGeometry =
     isIdeogram &&
     spec.ideogram?.followRefSize !== false &&
-    (spec.refs ?? []).some((ref) => ref.kind === "image");
+    imageRefCount > 0;
+  const snapbackOn = (spec.ideogram?.snapback ?? "auto") === "on";
 
   // Every edit must be applied to the *current* spec, not the one captured when
   // this render was created. Two controls changed in the same tick (or one edit
@@ -598,10 +600,12 @@ export function ParamsPanel({
                 ))}
               </div>
             )}
-            <label className="field mt-2" data-field="model.dwdAdapter">
-              <span className="field-label">dwd-adapter</span>
-              <Input value={spec.model.dwdAdapter} onChange={(event) => setModel("dwdAdapter", event.target.value)} placeholder="pi-H3 DWD 适配器（可空）" spellCheck={false} />
-            </label>
+            {!isIdeogram && (
+              <label className="field mt-2" data-field="model.dwdAdapter">
+                <span className="field-label">dwd-adapter</span>
+                <Input value={spec.model.dwdAdapter} onChange={(event) => setModel("dwdAdapter", event.target.value)} placeholder="pi-H3 DWD 适配器（可空）" spellCheck={false} />
+              </label>
+            )}
           </div>
           <ModelPickerDialog
             open={loraPicker !== null}
@@ -645,9 +649,10 @@ export function ParamsPanel({
                   value={spec.ideogram?.snapback ?? "auto"}
                   onChange={(event) =>
                     patch((draft) => {
+                      const next = event.target.value as "auto" | "on" | "off";
                       draft.ideogram = {
-                        snapback: event.target.value as "auto" | "on" | "off",
-                        followRefSize: draft.ideogram?.followRefSize ?? true,
+                        snapback: next,
+                        followRefSize: next === "on" ? true : (draft.ideogram?.followRefSize ?? true),
                       };
                     })
                   }
@@ -657,6 +662,7 @@ export function ParamsPanel({
                   <option value="off">off（整体重绘，多图融合）</option>
                 </Select>
                 <span className="field-hint">
+                  {imageRefCount === 0 && "当前没有参考图：on/off 不生效，建议 auto。"}
                   自动：0/1 张参考不传 --snapback（引擎默认 on）；2–3 张自动传 --snapback off。
                 </span>
               </label>
@@ -673,7 +679,14 @@ export function ParamsPanel({
                     })
                   }
                   label="followRefSize"
-                  description="有参考图时省略 --width/--height，由引擎按参考图 1 定尺寸。"
+                  description={
+                    imageRefCount === 0
+                      ? "0 张参考图时没有可跟随的尺寸。"
+                      : snapbackOn
+                        ? "snapback on 要求输出尺寸与参考图 1 一致，已强制跟随。"
+                        : "有参考图时省略 --width/--height，由引擎按参考图 1 定尺寸。"
+                  }
+                  disabled={snapbackOn || imageRefCount === 0}
                 />
               </div>
             </div>
@@ -892,7 +905,9 @@ export function ParamsPanel({
                   </option>
                 ))}
               </Select>
-              <span className="field-hint">换比例会按当前百万像素重算宽高。</span>
+              <span className="field-hint">
+                {followRefGeometry ? "跟随参考图 1，宽高比不生效。" : "换比例会按当前百万像素重算宽高。"}
+              </span>
             </label>
             <label className="field" data-field="output.megapixels">
               <span className="field-label">像素预算</span>
@@ -910,7 +925,11 @@ export function ParamsPanel({
                 ))}
               </Select>
               <span className="field-hint">
-                {actualSize ? `实际 ${actualSize.width}×${actualSize.height} · ${((actualSize.width * actualSize.height) / 1_000_000).toFixed(2)} MP` : "选择比例后计算"}
+                {followRefGeometry
+                  ? "跟随参考图 1 的尺寸"
+                  : actualSize
+                    ? `实际 ${actualSize.width}×${actualSize.height} · ${((actualSize.width * actualSize.height) / 1_000_000).toFixed(2)} MP`
+                    : "选择比例后计算"}
               </span>
             </label>
           </div>
@@ -985,7 +1004,11 @@ export function ParamsPanel({
                 />
               </div>
               <span className="field-hint">
-                {width && height ? `由宽高比与像素预算算出，均为 32 的倍数` : "尚未确定尺寸"}
+                {followRefGeometry
+                  ? "跟随参考图 1 的尺寸（由引擎决定）"
+                  : width && height
+                    ? `由宽高比与像素预算算出，均为 32 的倍数`
+                    : "尚未确定尺寸"}
               </span>
             </div>
           </div>
