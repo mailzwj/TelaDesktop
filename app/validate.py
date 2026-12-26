@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -132,11 +133,25 @@ class ValidationContext:
     model_family: str = FAMILY_H3
 
 
+@lru_cache(maxsize=64)
+def _probe_checkpoint_family(path_text: str, _mtime_ns: int, _size: int) -> str | None:
+    """Header probe memoized by path + mtime + size (design D5).
+
+    ``resolve_model_family`` runs on every debounced validation pass; re-reading
+    the same multi-GB checkpoint's header each time would be wasted work. The
+    stat values in the key make a replaced file miss the cache.
+    """
+    try:
+        return read_checkpoint_family(Path(path_text))
+    except (OSError, ValueError):
+        return None
+
+
 def resolve_model_family(spec: dict[str, Any], ctx: ValidationContext) -> str:
     """Which model family this spec's checkpoint belongs to.
 
     The selected checkpoint is authoritative: the catalog's scan metadata first,
-    then the file header, then the conventional filename. An ideogram mode with
+    then the conventional filename, then the file header. An ideogram mode with
     an empty checkpoint stays ``ideogram4`` so the missing-model rule owns that
     error; an unreadable unknown file falls back to H3 and rule 36 asks for the
     right checkpoint instead of silently pretending it is Ideogram.
@@ -152,10 +167,18 @@ def resolve_model_family(spec: dict[str, Any], ctx: ValidationContext) -> str:
     if "ideogram" in Path(checkpoint).name.lower():
         return FAMILY_IDEOGRAM
     candidate = str((item or {}).get("path") or checkpoint)
-    if Path(candidate).is_file():
-        probed = read_checkpoint_family(Path(candidate))
-        if probed:
-            return probed
+    # Never resolve a bare/relative checkpoint against the process cwd: only a
+    # catalog entry or an explicit absolute path is a file we can honestly probe.
+    if item is not None or Path(checkpoint).is_absolute():
+        path = Path(candidate)
+        try:
+            stat = path.stat()
+        except (OSError, ValueError):
+            return FAMILY_H3
+        if path.is_file():
+            probed = _probe_checkpoint_family(str(path), stat.st_mtime_ns, stat.st_size)
+            if probed:
+                return probed
     return FAMILY_H3
 
 
@@ -241,51 +264,55 @@ def validate_spec(
 ) -> list[dict[str, Any]]:
     ctx = ctx or ValidationContext()
     issues: list[dict[str, Any]] = []
+    previous_family = ctx.model_family
     family = resolve_model_family(spec, ctx)
     ctx.model_family = family
     skip_h3 = family == FAMILY_IDEOGRAM
-    _rule_gpu(spec, ctx, issues)
-    _rule_frames(spec, ctx, issues)
-    _rule_dimensions(spec, ctx, issues)
-    if not skip_h3:
-        _rule_output_kind(spec, ctx, issues)
-        _rule_firstlast_refs(spec, ctx, issues)
-        _rule_mask_canvas(spec, ctx, issues)
-        _rule_inpaint(spec, ctx, issues)
-        _rule_pins(spec, ctx, issues)
-        _rule_negative_cfg(spec, ctx, issues)
-        _rule_lora_precision(spec, ctx, issues)
-        _rule_lcm_lora(spec, ctx, issues)
-        _rule_quant_arch(spec, ctx, issues)
-        _rule_quant_checkpoint(spec, ctx, issues)
-        _rule_vram_budget(spec, ctx, issues)
-        _rule_shift(spec, ctx, issues)
-        _rule_picture_refs(spec, ctx, issues)
-        _rule_prompt_sections(spec, ctx, issues)
-    _rule_prompt_required(spec, ctx, issues)
-    if not skip_h3:
-        _rule_dialogue(spec, ctx, issues)
-    _rule_models(spec, ctx, issues)
-    _rule_output_dir(spec, ctx, issues)
-    _rule_output_name(spec, ctx, issues)
-    if not skip_h3:
-        _rule_window(spec, ctx, issues)
-        _rule_long_video(spec, ctx, issues)
-        _rule_window_prompt_beats(spec, ctx, issues)
-    _rule_storyboard(spec, ctx, issues)
-    _rule_refmod(spec, ctx, issues)
-    _rule_replay(spec, ctx, issues)
-    if not skip_h3:
-        _rule_extend(spec, ctx, issues)
-    _rule_dub(spec, ctx, issues)
-    if not skip_h3:
-        _rule_advanced_refs(spec, ctx, issues)
-        _rule_advanced_sampling(spec, ctx, issues)
-        _rule_latent_upscale(spec, ctx, issues)
-    _rule_serve(spec, ctx, issues)
-    _rule_flags(spec, ctx, issues)
-    if skip_h3 or (str(spec.get("mode") or "") == IDEOGRAM_MODE):
-        _rule_ideogram(spec, ctx, issues)
+    try:
+        _rule_gpu(spec, ctx, issues)
+        _rule_frames(spec, ctx, issues)
+        _rule_dimensions(spec, ctx, issues)
+        if not skip_h3:
+            _rule_output_kind(spec, ctx, issues)
+            _rule_firstlast_refs(spec, ctx, issues)
+            _rule_mask_canvas(spec, ctx, issues)
+            _rule_inpaint(spec, ctx, issues)
+            _rule_pins(spec, ctx, issues)
+            _rule_negative_cfg(spec, ctx, issues)
+            _rule_lora_precision(spec, ctx, issues)
+            _rule_lcm_lora(spec, ctx, issues)
+            _rule_quant_arch(spec, ctx, issues)
+            _rule_quant_checkpoint(spec, ctx, issues)
+            _rule_vram_budget(spec, ctx, issues)
+            _rule_shift(spec, ctx, issues)
+            _rule_picture_refs(spec, ctx, issues)
+            _rule_prompt_sections(spec, ctx, issues)
+        _rule_prompt_required(spec, ctx, issues)
+        if not skip_h3:
+            _rule_dialogue(spec, ctx, issues)
+        _rule_models(spec, ctx, issues)
+        _rule_output_dir(spec, ctx, issues)
+        _rule_output_name(spec, ctx, issues)
+        if not skip_h3:
+            _rule_window(spec, ctx, issues)
+            _rule_long_video(spec, ctx, issues)
+            _rule_window_prompt_beats(spec, ctx, issues)
+        _rule_storyboard(spec, ctx, issues)
+        _rule_refmod(spec, ctx, issues)
+        _rule_replay(spec, ctx, issues)
+        if not skip_h3:
+            _rule_extend(spec, ctx, issues)
+        _rule_dub(spec, ctx, issues)
+        if not skip_h3:
+            _rule_advanced_refs(spec, ctx, issues)
+            _rule_advanced_sampling(spec, ctx, issues)
+            _rule_latent_upscale(spec, ctx, issues)
+        _rule_serve(spec, ctx, issues)
+        _rule_flags(spec, ctx, issues)
+        if skip_h3 or (str(spec.get("mode") or "") == IDEOGRAM_MODE):
+            _rule_ideogram(spec, ctx, issues)
+    finally:
+        ctx.model_family = previous_family
     return _dedupe(issues)
 
 
@@ -2923,7 +2950,16 @@ def _rule_ideogram(spec: dict[str, Any], ctx: ValidationContext, issues: list[di
             field=field,
             hint="Ideogram 是单帧图片模式：清空这些视频字段，或切回对应视频模式。",
         )
-    size_problem = _ideogram_size_problem(out)
+    image_refs = [
+        ref
+        for ref in refs
+        if str(ref.get("kind") or "") == "image" and str(ref.get("path") or "").strip()
+    ]
+    # Mirror ``command._ideogram_argv``: with image refs and followRefSize on,
+    # the builder omits --width/--height/--size and the engine takes the
+    # reference geometry, so a stale stored size must not block.
+    follow = bool(image_refs) and (spec.get("ideogram") or {}).get("followRefSize") is not False
+    size_problem = None if follow else _ideogram_size_problem(out)
     if size_problem:
         _add(
             issues,
@@ -2967,9 +3003,14 @@ def _rule_flags(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict[
     if not flags:
         return
     allowed = flags | {"--checkpoint"} | set(ctx.extra_allowed_flags)
-    if ctx.model_family == FAMILY_IDEOGRAM:
-        # tela accepts --snapback for ideogram4 but does not list it in
-        # `render --help`; flag probing cannot discover it.
+    if (
+        ctx.model_family == FAMILY_IDEOGRAM
+        or str(spec.get("mode") or "") == IDEOGRAM_MODE
+    ):
+        # build_args picks the ideogram builder by mode, and tela accepts
+        # --snapback for ideogram4 but does not list it in `render --help`;
+        # flag probing cannot discover it. A stale H3 checkpoint still gets
+        # the ideogram argv, so mode must allow it too.
         allowed |= {"--snapback"}
     try:
         args = build_args(

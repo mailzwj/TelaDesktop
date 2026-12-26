@@ -1937,6 +1937,17 @@ def test_ideogram_size_bounds() -> None:
     assert "V36_SIZE" in _codes(validate_spec(wide, ValidationContext(engine_version="0.6.1")))
 
 
+def test_ideogram_follow_ref_size_skips_stored_size_bounds() -> None:
+    """With a ref and followRefSize on, the command omits the stored size."""
+    spec = _ideogram(
+        refs=[{"kind": "image", "path": "D:/refs/a.png"}],
+        ideogram={"snapback": "auto", "followRefSize": True},
+        output={"aspect": "16:9", "megapixels": 16.82, "frames": 1},
+    )
+    codes = _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1")))
+    assert "V36_SIZE" not in codes
+
+
 def test_ideogram_engine_gate_and_family_mismatch() -> None:
     old = validate_spec(_ideogram(), ValidationContext(engine_version="0.5.20"))
     assert "V36_ENGINE" in _codes(old)
@@ -1952,6 +1963,14 @@ def test_ideogram_engine_gate_and_family_mismatch() -> None:
         }
     )[0]
     assert "V36_FAMILY" in _codes(validate_spec(video, ValidationContext(engine_version="0.6.1")))
+
+
+def test_ideogram_capability_false_blocks_on_engine() -> None:
+    ctx = ValidationContext(
+        engine_version="0.6.1",
+        capabilities={"version": "0.6.1", "ideogram": False},
+    )
+    assert "V36_ENGINE" in _codes(validate_spec(_ideogram(), ctx))
 
 
 def test_ideogram_quant_and_output_rules() -> None:
@@ -1994,6 +2013,38 @@ def test_ideogram_snapback_is_a_supported_flag() -> None:
     assert "V27_FLAG_UNSUPPORTED" not in _codes(validate_spec(spec, ctx))
 
 
+def test_ideogram_snapback_is_allowed_with_a_stale_h3_checkpoint() -> None:
+    """The ideogram argv builder is chosen by mode, even when the family is h3."""
+    spec = _ideogram(
+        model={"checkpoint": "D:/models/minimax_h3_int4.safetensors"},
+        refs=[{"kind": "image", "path": "D:/refs/a.png"}],
+        ideogram={"snapback": "off"},
+    )
+    ctx = ValidationContext(
+        engine_version="0.6.1",
+        capabilities={
+            "version": "0.6.1",
+            # A real 0.5.22-like flag list: no --snapback in `render --help`.
+            "flags": [
+                "--checkpoint",
+                "--ref",
+                "--width",
+                "--height",
+                "--prompt",
+                "--steps",
+                "--sampler",
+                "--cfg",
+                "--quant",
+                "--seed",
+                "--name",
+            ],
+        },
+    )
+    codes = _codes(validate_spec(spec, ctx))
+    assert "V36_FAMILY" in codes
+    assert "V27_FLAG_UNSUPPORTED" not in codes
+
+
 def test_ideogram_is_not_blocked_by_h3_checkpoint_loadable_rules(tmp_path: Path) -> None:
     """The H3 pruned/unpruned probe and fixed-name lookup must not run for ideogram4."""
     root = tmp_path / "models"
@@ -2011,9 +2062,22 @@ def test_ideogram_is_not_blocked_by_h3_checkpoint_loadable_rules(tmp_path: Path)
     (diffusion / "ideogram_4.6_int8_convrot.safetensors").write_bytes(
         struct.pack("<Q", len(header)) + header + b"\0\0"
     )
+    # Wrong VAE filename + doctor disagreement: without the H3-subrule skip,
+    # _rule_primary_root_roles would report V22_MODEL_NAME_MISMATCH.
+    (root / "vae").mkdir()
+    (root / "vae" / "wrong_name.safetensors").write_bytes(b"x" * 16)
     catalog = scan_models(root)
     spec = _ideogram(model={"checkpoint": "ideogram_4.6_int8_convrot.safetensors"})
-    codes = _codes(validate_spec(spec, ValidationContext(engine_version="0.6.1", models=catalog)))
+    codes = _codes(
+        validate_spec(
+            spec,
+            ValidationContext(
+                engine_version="0.6.1",
+                models=catalog,
+                doctor_models={"dir": str(root), "textEncoder": True, "videoVaeDec": False},
+            ),
+        )
+    )
     assert "V22_CHECKPOINT_UNPRUNED_UNSUPPORTED" not in codes
     assert "V22_CHECKPOINT_UNLOADABLE" not in codes
     assert "V22_MODEL_NAME_MISMATCH" not in codes
