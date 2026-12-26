@@ -13,7 +13,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 | | |
 | --- | --- |
-| 当前版本 | **`0.18.2`**（2026-12-26），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
+| 当前版本 | **`0.19.0`**（2026-12-26），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
 | 平台 | Windows 10/11 x64，NVIDIA RTX 20/30/40/50 系与 GTX 16 系（`sm_75` / `sm_86` / `sm_89` / `sm_120` / `sm_121`）；`sm_75` 需用 tela 源码自编译含 75 内核的引擎 |
 | 形态 | 单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源 |
 | 许可 | 本项目 Apache-2.0；tela 引擎与其模型权重另有协议，见[协议与上游依赖](#协议与上游依赖) |
@@ -567,8 +567,15 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 
 ## 版本记录
 
-当前 `0.18.2`（2026-12-26）。最近几个版本的要点：
+当前 `0.19.0`（2026-12-26）。最近几个版本的要点：
 
+- **0.19.0** —— 新增 Ideogram 4.6 图像模式（`ideogram`：0 张参考图 = 文生图、1–3 张图片参考 =
+  编辑，单帧 PNG，`snapback` / `followRefSize`，`euler` / 12 步 / CFG 1.0，`quant.dit` 仅
+  `int8` / `bf16`）；模型扫描、doctor 与能力探测识别 `ideogram4` 家族；规则 36（`V36_*`）与
+  Ideogram 专用命令白名单；推荐引擎基线升到 tela 0.6.1（`ideogram` 从 0.5.21 起可用），
+  0.6.1 起 H3 故事板 `--shots` 上限 64 镜、模型根固定名问题降为 warn 并提示 `COMFYUI_MODELS` /
+  Hugging Face 缓存回退；资产页新增 gated 权重手动下载指引。未在真实 tela 0.6.1 与 Ideogram
+  权重上做真机验收。
 - **0.18.2** —— 侧栏「设置」下方新增「使用教程」（`#/tutorials`）：按 `resources/tutorials/manifest.json`
   的顺序展示 8 集视频教程二维码，点击放大扫码，或用系统浏览器打开抖音链接；二维码通过需要登录的
   `GET /api/tutorials/{id}/qr` 提供，源文件随安装包分发。分镜生成期间切换页面不再丢失任务

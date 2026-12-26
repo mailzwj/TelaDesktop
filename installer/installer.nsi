@@ -24,10 +24,10 @@ RequestExecutionLevel user
 
 ; ---------- 版本回退（直接调用 makensis 时） ----------
 !ifndef APP_VERSION
-  !define APP_VERSION "0.18.2"
+  !define APP_VERSION "0.19.0"
 !endif
 !ifndef APP_VERSION4
-  !define APP_VERSION4 "0.18.2.0"
+  !define APP_VERSION4 "0.19.0.0"
 !endif
 
 ; ---------- 基本信息 ----------

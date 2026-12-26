@@ -16,6 +16,54 @@
 
 ---
 
+## 0.19.0 Ideogram 4.6 图像模式与 tela 0.6.1 适配（2026-12-26）
+
+> 新增单一 `ideogram` 图像模式（0 张参考图 = 文生图，1–3 张图片参考 = 编辑，单帧 PNG），
+> 支持 `snapback auto/on/off` 与 `followRefSize`；`app/models.py` 新增 `read_checkpoint_family()`
+> 识别 `ideogram4` 检查点（`embed_image_indicator.weight` + `input_proj.weight`），扫描条目带
+> `modelFamily` 与 `ditLayout: "ideogram4"`。`app/spec.py` 注册模式与默认值（1:1、1.048576 MP
+> = 1024×1024、euler / 12 步 / cfg 1.0、`quant dit/text` int8、无音频、PNG），`prepare_spec`
+> 强制单帧与图片字段；`app/command.py` 新增 `_ideogram_argv()` 白名单（checkpoint / LoRA /
+> 图片 `--ref` / 尺寸（跟随参考时省略）/ `--snapback` / prompt / 采样 / 量化 / `--cuda-graph` /
+> `--vram-budget` 等），绝不透传 H3 专属参数；`app/validate.py` 新增规则 36（`V36_ENGINE` /
+> `V36_FAMILY` / `V36_SAMPLER` / `V36_CFG` / `V36_NEG_PROMPT` / `V36_STEPS` / `V36_DIT_QUANT` /
+> `V36_REFS` / `V36_VIDEO` / `V36_SIZE` / `V36_OUTPUT`），按家族跳过 H3 专属规则，`--snapback`
+> 加入 V27 白名单；V36_SIZE 在 `followRefSize` 生效时跳过。
+>
+> 引擎 0.6.1 适配：`app/engine.py` 的 `CAPABILITY_PROBE_VERSION=5`，能力新增 `ideogram` /
+> `modelFamilies` / `storyboardMaxShots`；doctor 新增 `checkpointFamilies` / `families` /
+> `h3Ready` / `ideogramReady` / `ideogramText` / `ideogramVae`，模型完整性按
+> `h3_complete || ideogram_complete` 判断（Ideogram 需要 `qwen3vl_8b*` 文本编码器与
+> `flux2*vae*`）；`app/server.py` 的 `effective_models_state` / `_with_models_check` /
+> `/api/bootstrap` 同步家族就绪字段，`/api/storyboards/limits` 的 `maxShots` 随引擎版本变化
+> （0.6.1+ 为 64，旧/未知为 100），`serve_options` 与 `minimal` 的 H3 专用检查点列表隐藏
+> Ideogram 文件。`app/validate.py` 新增 `V30_STORYBOARD_SHOT_CAP`，0.6.1+ 的 V22
+> `V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn 并说明回退查找。
+> `app/modelplan.py` 对 ideogram 不返回 H3 清单条目；`app/renderspec.py` 识别 `snapback` 或
+> Ideogram 检查点并还原 `mode: "ideogram"` / `ideogram.snapback/followRefSize`；
+> `app/estimate.py` 使用 Ideogram 权重表（int8 9.0 / bf16 18.0 GB）；`app/prompts.py` 对
+> ideogram 返回 `PROMPT_MODE_UNSUPPORTED`/专用说明。
+>
+> 前端：`ModePicker` 增加 Ideogram；`ParamsPanel` 新增 Ideogram 卡片（snapback / followRefSize），
+> 采样器只留 euler，cfg 禁用，量化只留 `dit` / `text`，隐藏 H3 专属字段；`AssetSlots` 给
+> Ideogram 增加空态提示并限制参考图为图片且最多 3 张（拖放 / 选择 / 作品库三条路径）；
+> `PromptEditor` 支持纯文本模式，`Generate` 对 Ideogram 隐藏页签 / AI 优化 / 负面提示词 / `@`
+> 提及，并在切换到 Ideogram 时清理隐藏的 H3 残留字段；提示词助手拒绝覆盖 Ideogram 草稿；
+> `Overview` 按家族 ready 字段显示就绪与缺失组件；`ModelFiles` 增加 gated 权重说明与 Hugging
+> Face 链接（不新增下载条目）。
+>
+> 文档同步：`AGENTS.md`、`docs/usage.md`、`docs/api.md`、`README.md` 更新规则数 36、模式数 17、
+> 推荐引擎 0.6.1 与 Ideogram 说明；`docs/release-0.19.0.md` 记录本版要点。
+>
+> 验证：`pytest` **1551 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，
+> `index-J1BpUPpS.js` 990,689 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.19.0`
+> 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；冒烟 `/api/health` 为 `version 0.19.0`；
+> 安装包 `dist\TelaDesktop-Setup-0.19.0.exe` 24,151,285 B，SHA256
+> `BF337056CB56B7B0D08AE0C5D8146169332984DE05534BC0AE860A5E78F7FEA4`，并同步到
+> `F:\TelaStudio-发布`（同哈希）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上做真机验收**
+> （本机只有 0.5.22 引擎且无 Ideogram 权重）；真实渲染、64 镜阻断、V22 回退与 RenderSpec
+> 还原需在有 0.6.1 与权重的机器上复核。
+
 ## 0.18.2 使用教程（视频教程二维码）（2026-12-26）
 
 > 侧栏「设置」下方新增「使用教程」入口（`#/tutorials`，不在设置页签内），页面从
