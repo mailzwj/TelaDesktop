@@ -12,7 +12,7 @@
 
 **Ideogram 4.6 与 tela 0.6.1 适配已交付（未改版本号）**：新增单一 `ideogram` 图像模式（0 张参考 = 文生图，1–3 张图片参考 = 编辑，PNG 单帧、无音频），支持 `--snapback auto/on/off` 与 `followRefSize`；规则 36（`V36_*`）覆盖引擎 / 家族 / 采样 / CFG / 负面提示词 / 步数 / DiT 量化 / 参考图 / 视频字段 / 尺寸 / 输出；模型扫描与 doctor 识别 `ideogram4` 家族（`ideogram4` 检查点 + `qwen3vl_8b*` 文本编码器 + `flux2*vae*`），能力探测新增 `ideogram` / `modelFamilies` / `storyboardMaxShots`（`CAPABILITY_PROBE_VERSION=5`）；0.6.1 起 H3 故事板 `--shots` 上限 64 镜、`V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn（模型解析还会回退到 `COMFYUI_MODELS` 与 Hugging Face 缓存）；模型下载中心不代下 gated 的 Ideogram 权重，只提供手动 `huggingface-cli` 指引。
 
-**验证状态（2026-12-26，Ideogram 4.6 / 引擎 0.6.1 适配，`feat/ideogram-4.6`）**：`pytest` **1550 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，bundle `index-Dcu5CWGZ.js` 989.17 kB）；`python -m app.main --smoke-test` 通过（`version 0.18.2`）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上执行真机验收**（本机只有 0.5.22 引擎，且无 Ideogram 权重）；空/假引擎下的能力探测、doctor 夹具、命令白名单、规则 36、故事板上限与 V22 降级均有自动化测试覆盖。
+**验证状态（2026-12-26，Ideogram 4.6 / 引擎 0.6.1 适配，`feat/ideogram-4.6`）**：`pytest` **1551 passed**；`tsc --noEmit` 0 error；`pnpm build` 通过（1806 modules，bundle `index-J1BpUPpS.js` 990.69 kB）；`python -m app.main --smoke-test` 通过（`version 0.18.2`）。**未在真实 tela 0.6.1 引擎与 gated Ideogram 权重上执行真机验收**（本机只有 0.5.22 引擎，且无 Ideogram 权重）；空/假引擎下的能力探测、doctor 夹具、命令白名单、规则 36、故事板上限、V22 降级与 h3Ready 判定均有自动化测试覆盖。
 
 ---
 
