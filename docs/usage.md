@@ -94,8 +94,8 @@
 
 左侧「生成 → 工作台」（`#/generate/workbench`，旧 `#/generate` 兼容）用于把一次渲染请求写清楚：
 
-- **模式**：工作台有 11 张模式卡片，分三组——核心模式（文生视频+语音、单图动画 I2V、
-  首尾帧 FL2VA、多参考生视频、16.82 MP 静图、4–8 MP 静图）、扩展视频（角色替换 Ref2VA、
+- **模式**：工作台有 12 张模式卡片，分三组——核心模式（文生视频+语音、单图动画 I2V、
+  首尾帧 FL2VA、多参考生视频、16.82 MP 静图、4–8 MP 静图、Ideogram 4.6 图像）、扩展视频（角色替换 Ref2VA、
   长视频、pi-H3 1.5 快速）、专业工具（Viggle Remake、量化）；另有故事板、局部重绘 / FaceFix
   与 RefMod 构建三个模式走各自的整页编辑器，不进入工作台模式选择器。新建工作台默认选中
   **多参考生视频**。切换模式会套用该模式的推荐采样与输出默认值，已填写的素材与提示词保留。
@@ -128,12 +128,40 @@
   帧数由时长推导后吸附到 `17k+5` 网格（30 秒 → 736 帧）。长视频还会预置
   窗口 `141 / overlap 39 / warmup:4:5`，否则 736 帧放不进一个窗口。
 - **校验**：底部条实时显示阻断、警告、提示数量；「校验详情」列出每条规则号、定位字段与
-  一键修复。34 条硬约束（含 SelfLift V33 / 局部重绘 V34）的阻断与警告都能定位到具体控件。
+  一键修复。36 条硬约束（含 SelfLift V33 / 局部重绘 V34 / Ideogram V36）的阻断与警告都能定位到具体控件。
 - **命令预览**：与 `tela` CLI 一致的 argv、展示串、PowerShell 与批处理片段，可复制、可导出。
 - **草稿**：改动后 1.2 秒自动保存到 `config\specs\<id>.json`；支持另存为与删除。
 
 RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / FaceFix 有独立工具页
 （`#/tools/inpaint`，见下方「局部重绘 / FaceFix」）；量化目前仍只在 Spec 层可选。
+
+## Ideogram 4.6 图像
+
+工作台模式选择器「核心模式」里的 **Ideogram 4.6 图像**（`ideogram`）是独立的图像模型家族，不是 H3 的采样开关：输出为单帧 PNG，不支持视频、音频、首尾帧、分窗、续写、RefMod 或 SelfLift。模式默认 1:1 / 1.048576 MP（1024×1024）、`euler`、12 步、`cfg 1.0`、`quant dit=int8` / `text=int8`，并且不生成音频。
+
+- **文生图 / 编辑**：0 张参考图是文生图；1–3 张**图片**参考是编辑。参考图只接受图片，不认视频 / 音频，也不支持 `:prompt` 标记；拖入或从作品库追加超过 3 张时会跳过多余项并提示。编辑时要在提示词里用自然语言指代 `first image` / `second image` 等，没有 `<Picture N>` 菜单。
+- **`snapback`**：
+  - `auto`（默认）：0–1 张参考时不传 `--snapback`（引擎默认 `on`）；2–3 张参考时传 `--snapback off`，适合多图融合。
+  - `on`：锁背景、改主体。界面会同时把「跟随参考图尺寸」强制为开并禁用该开关。
+  - `off`：整体重绘。没有参考图时 `on` / `off` 不生效，界面会提示建议用 `auto`。
+- **`followRefSize`（跟随参考图尺寸）**：默认开；有图片参考时省略 `--width` / `--height` / `--size`，由引擎按第一张参考图决定尺寸，宽高比与 MP 控件会禁用并提示「跟随参考图 1」。没有图片参考时该开关不可用，仍按宽高比 / MP 生成。
+- **采样与提示词**：只支持 `euler`，界面不提供其他采样器；`cfg` 固定 1.0（CFG-free，负面提示词不生效且会被 `V36_NEG_PROMPT` 拦住）。提示词是**纯文本英文自然语言**，没有六段式 / 分窗 / 负面提示词 / `@` 素材菜单 / `<Picture N>` 引用，也不提供「AI 优化」；工具页提示词助手不会把 H3 结果写入 Ideogram 草稿，`/api/prompt/optimize` 会返回 Ideogram 专用说明的 `PROMPT_MODE_UNSUPPORTED`。
+- **参数面板**：只保留 Ideogram 用得到的项——`snapback`、`followRefSize`、checkpoint / LoRA、步数、`euler`、量化（只有 `dit` / `text`，可选 `int8` / `bf16`）、`--cuda-graph`、`--vram-budget`、输出名 / 种子 / 元数据与专家附加参数；H3 的 preset、image-vae、dwd-adapter、shift / knots、crf / pixFmt、音频、分窗 / 加速窗口、ref-cache、extend / guidance / slg / dials、RefMod、SelfLift 等字段全部隐藏。切换模式时这些字段也会被清理：从 H3 草稿切到 Ideogram 会丢首尾帧、负面提示词与每张参考图的 `promptOnly` / 尺寸修饰，参考图本身保留。
+- **尺寸范围**：短边 ≥ 256、长边 ≤ 8192、总像素 ≤ 4096×4096、长宽比 ≤ 6:1；MP 预设在 Ideogram 下过滤为 ≤16，**16.82 MP 不可用**。`followRefSize` 生效时尺寸由参考图决定，校验会跳过宽高范围检查。
+- **量化**：`quant.dit` 只接受 `int8` / `bf16`（`text` 也是这两档）。INT8 检查点不能配 `dit=bf16`，否则 `V36_DIT_QUANT` 在入队前阻断；bf16 权重用 bf16。显存预估按 int8 9.0 GB / bf16 18.0 GB 的 DiT 权重计，仍需另备 Qwen3-VL-8B 文本编码器与 Flux.2 VAE；耗时沿用 H3 公式，仅供参照。
+- **输出**：PNG 单帧。输出文件名后缀 `.png`（`.jpg` / `.jpeg` / `.webp` 也接受），其他后缀、或把 `output.format` 改成 png 以外的值都会被 `V36_OUTPUT` 拦住。`--vae` 在 P1 不暴露，引擎自动发现 `flux2-vae.safetensors`。
+- **手动下载 gated 权重**：Ideogram 4.6 dev 权重是 Hugging Face gated 仓库，需要先登录并接受许可；下载中心不代下一键。先 `huggingface-cli login`，再下载三个文件到模型根（本机需已有 `huggingface_hub`）：
+
+  ```powershell
+  huggingface-cli download ideogram-ai/Ideogram-4.6-dev-Comfy `
+    diffusion_models/ideogram_4.6_int8_convrot.safetensors `
+    text_encoders/qwen3vl_8b_int8_convrot.safetensors `
+    vae/flux2-vae.safetensors `
+    --local-dir "$env:USERPROFILE\.tela\models"
+  ```
+
+  目录名必须对应 `diffusion_models/`、`text_encoders/`、`vae/`；模型根不是默认位置时改 `--local-dir`。bf16 权重则把第一个文件名换成 `ideogram_4.6_bf16.safetensors`，并把 `quant.dit` 设为 `bf16`。
+- **就绪判定与 0.6.1 相关变化**：总览与 doctor 按家族判断模型是否就绪：Ideogram 需要 `ideogram4` 检查点 + `qwen3vl_8b*` 文本编码器 + `flux2*vae*`；缺失时会点名 Qwen3-VL-8B 文本编码器 / Flux.2 VAE。0.6.1 上故事板（无论 H3 还是 Ideogram）最多 64 镜，65–100 镜由 `V30_STORYBOARD_SHOT_CAP` 在入队前拦截；旧引擎或未知版本仍按 100。0.6.1+ 的模型解析还会从 `COMFYUI_MODELS` 与 Hugging Face 缓存回退，因此 `V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn；0.6.1 以下仍是 block。
 
 ## 提示词库（C07）
 
@@ -160,7 +188,7 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
 
 - **加镜头**：点「添加镜头」得到一张卡片。每镜只有 `prompt` 是必填的，另外可填 `seed` 与
   负面提示词（`prompt_neg`）；卡片上还有上移 / 下移 / 复制 / 删除（拖拽排序未做）。
-  镜头最多 **100** 个，单镜提示词超过 8000 字会被截断并提示。
+  镜头上限由活动引擎决定：tela **0.6.1+** 为 **64** 个，旧引擎 / 未知版本为 **100** 个；单镜提示词超过 8000 字会被截断并提示。
   编辑器按**活动引擎**显示字段：0.5.18 只暴露 `prompt` / `frames` / `seconds` / `seed` /
   `prompt_neg`；**0.5.22+** 额外显示「衔接与镜头参考」，可填 `chain`、`cfg`、每镜的
   `refs` / `refmods`。旧引擎下这些字段会被丢弃并提示，界面也会隐藏，避免写了却不生效。
@@ -196,6 +224,7 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
 - **`V30` 会拦住什么**：故事板模式下多一条规则 30（规则总数 29 → 30）：
   - 一块镜头都没有（`V30_STORYBOARD_SHOTS`，block）；
   - 当前引擎不支持 `--shots`（`V30_STORYBOARD_UNSUPPORTED`，block，修复入口跳到「设置 → 引擎」）；
+  - 整板超过活动引擎的镜头上限（0.6.1+ 为 64；`V30_STORYBOARD_SHOT_CAP`，block）；
   - 某镜提示词为空 / 帧数不在 17k+5 网格 / 同时给了 `frames` 与 `seconds`，
     这些由 `storyboard_payload()` 逐镜报出，`/api/validate` 与入队门禁看到的是同一份结论；
   - 某镜提示词引用了超出本镜**图片**参考数的 `<Picture N>`（`V30_STORYBOARD_PICTURE_RANGE`，block）；
@@ -216,7 +245,7 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
   里仍然保存着它们。
 - **导入**：「导入」用原生选择框挑一个 `.json`（只接受这个后缀，上限 2 MiB）。它既接受上面那种
   裸数组，也接受本应用保存的整份故事板文档（`shots` 数组在里面）。逐镜过一遍引擎白名单，
-  坏镜头会被清洗；超过 100 镜的部分在接收时就截断，并提示丢了多少。
+  坏镜头会被清洗；超过当前引擎上限（0.6.1+ 为 64）的部分在接收时就截断，并提示丢了多少。
 - **镜间串接（0.5.22+）**：镜头卡片上的「与上一镜衔接」会用上一镜的末帧作为本镜首帧。
   **默认关闭**：0.5.22 的引擎在没写 `chain` 时会把第 2 镜起默认当成「衔接」，所以应用会显式写
   `chain: false`，保持旧版「每镜独立」的语义；勾选后才写 `chain: true`。
@@ -763,11 +792,14 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
   界面按钮禁用；只有「导入 zip」可用于加载自编译引擎。
 - 有任务运行时，安装 / 切换 / 回滚 / 校验 / 删除都会返回 `409 ENGINE_BUSY`。
 
-### 推荐引擎 0.5.22（`0.11.0` 起）
+### 推荐引擎 0.6.1（`0.18.2` 起）
 
-- **默认推荐 `0.5.22`**。它会同时发布 `-cu134.zip`（CUDA 13.4，需要 R580 / CUDA 13.0 驱动）和
+- **默认推荐 `0.6.1`**。它是 Ideogram 4.6 的推荐与验证基线；`ideogram` 模式本身从 **0.5.21** 起启用（`V36_ENGINE` 按 0.5.21 做版本门；更低版本仍可继续用 H3）。
+- **`--shots` 上限 64 镜（0.6.1 起）**：一次 `render --shots` 最多 64 个镜头。应用按活动引擎版本取上限（0.6.1+ → 64，旧引擎 / 未知版本 → 100），故事板编辑器、导入截断、`V30_STORYBOARD_SHOT_CAP` 与 `GET /api/storyboards/limits` 都跟随。
+- **模型解析多级回退（0.6.1 起）**：除 `TELA_MODELS` 外，引擎还会从 `COMFYUI_MODELS` 与 Hugging Face 缓存查找固定名模型。因此 0.6.1 上 `V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn，并提示回退路径；能否真正加载仍以 doctor / 模型扫描为准。
+- **cu134 / cu128 资产选择**：`0.5.22` 起同时发布 `-cu134.zip`（CUDA 13.4，需要 R580 / CUDA 13.0 驱动）和
   `-cu128.zip`；应用按驱动支持的 CUDA 上限自动选：**CUDA 13.0+ 装 cu134，否则装 cu128**，
-  两者都缺时才回落到不带后缀的旧包名（legacy 包就是 cu128 的别名）。
+  两者都缺时才回落到不带后缀的旧包名（legacy 包就是 cu128 的别名）。`0.6.1` 沿用这套选择。
 - **驱动与引擎包必须匹配**：cu134 包需要 CUDA 13.0+ 驱动。低于 12.8 的驱动在总览就会被判定为
   不支持；12.8 驱动上如果手工导入了 cu134 包，运行诊断会按引擎的 `build.cuda_toolkit` 报
   「驱动只支持 CUDA 12.8，当前引擎需要 13.0+」。正常安装会按驱动自动选包，不会遇到。
@@ -1073,7 +1105,7 @@ curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://1
 | guidance / slg / dial | 0.5.20/0.5.21 能力门；guidance 非 off/linear 需 CFG > 1；slg 块 0–49；dial 强度 0–10 | 清空对应字段；0.5.18 引擎隐藏控件 |
 | `--extend` | 0.5.20+；源文件必须存在；帧数 `5+17k` / `39+51k`（`soft` 例外）；不能与 `--dub` / `--shots` / `--window-frames` / `--spectral` 同用 | 移除续写源；取消「跟随源片段尺寸」即恢复写入输出尺寸 |
 | `--dub` | 0.5.20+；源必须是视频；不能带参考素材 / 首尾帧 / RefMod / `--audio file`；扩展名必须与格式一致 | 回到工作台按普通模式重跑；已入队任务可取消，成品可删除 |
-| Task 6 serve 试调 / Task 7 Ideogram | **未包含在 0.11.0**；见 backlog 计划，保持待办 | 不涉及现有数据；后续版本单独交付 |
+| Task 6 serve 试调 | **未包含在 0.11.0**；见 backlog 计划，保持待办 | 不涉及现有数据；后续版本单独交付 |
 
 ## 已知限制
 

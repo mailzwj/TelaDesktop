@@ -293,9 +293,9 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 存活检查（唯一免鉴权端点）：`ok`、`version`、`pid`、`port`、`uptimeS`、`dev` |
-| GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`deps`、`depInstall`、`settings`、`doctor`、`firstRun`、`access`、`features`。`access` 是访问状态摘要（不含口令明文，见 §1.2） |
+| GET | `/api/bootstrap` | 首屏聚合：`app`、`hardware`、`engine`、`engineInstall`、`deps`、`depInstall`、`settings`、`doctor`、`models`、`firstRun`、`access`、`features`。`models` 是目录扫描结果与家族就绪状态，带 `families` / `h3Ready` / `ideogramReady` / `ideogramText` / `ideogramVae`。`access` 是访问状态摘要（不含口令明文，见 §1.2） |
 | GET | `/api/system/hardware` | 硬件检测；`?refresh=1` 强制刷新 |
-| GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖。`gpu.kernelImageOk` / `gpu.cudaArchitectures` 反映引擎包是否含当前架构内核与构建架构；缺内核时 issues 为 `GPU_KERNEL_MISSING`（不是 `GPU_UNSUPPORTED`） |
+| GET | `/api/system/doctor` | `tela doctor --json` 映射；`?refresh=1`。模型检查行以 `ModelCatalog` 为准覆盖。`models` 额外带 `checkpointFamilies`（文件名 → 家族）、`families`、`h3Ready`、`ideogramReady`、`ideogramText`、`ideogramVae`；模型就绪按 `h3Ready || ideogramReady` 判定，`MODELS_MISSING` 只在两者都不完整时出现，detail 会列出已识别家族并点名缺失的 Ideogram 组件（Qwen3-VL-8B 文本编码器 / Flux.2 VAE）。`gpu.kernelImageOk` / `gpu.cudaArchitectures` 反映引擎包是否含当前架构内核与构建架构；缺内核时 issues 为 `GPU_KERNEL_MISSING`（不是 `GPU_UNSUPPORTED`） |
 | GET | `/api/system/ports?port=` | 端口占用探测：`{ port, free, inUse }` |
 | GET | `/api/system/access` | 访问状态：`{ bindHost, port, loopback, wildcard, lanUrls, localUrl, secretRequired, secretSet, secretMandatory, secretSource, secretVisible, secret }`。字段含义见 §1.2 的「访问状态契约」。`secret` 只对本机来源或过了口令门的请求返回，否则为 `null` |
 | POST | `/api/system/open-external` | 用默认浏览器打开 `{ url }`，仅允许 http(s) |
@@ -336,7 +336,7 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | POST | `/api/engine/rollback` | 回滚到唯一备份 |
 | POST | `/api/engine/verify` | 校验 `{ version? }`（默认活动版本） |
 | DELETE | `/api/engine/versions/{version}` | 删除非活动版本；active / backup 返回 `ENGINE_IN_USE` |
-| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）、`latentUpscaler`（按版本判断，0.5.20+）与 `unprunedCheckpoints`（按版本判断，0.5.21+） |
+| GET | `/api/engine/capabilities?version=&refresh=` | flags、子命令、`textQuant`（`--help` 探测到的 text 精度值）、`latentUpscaler`（按版本判断，0.5.20+）、`unprunedCheckpoints`（按版本判断，0.5.21+）、`ideogram`（0.5.21+）、`modelFamilies`（0.5.21+ 为 `["h3","ideogram4"]`，否则 `["h3"]`）与 `storyboardMaxShots`（0.6.1+ → 64，否则 100）。探测缓存版本为 `CAPABILITY_PROBE_VERSION=5`；读取旧缓存时会补全这三个字段 |
 
 约定：
 
@@ -460,6 +460,9 @@ H3 路径会做一次解析归一化：接受中文/空格分隔的字段名（�
 `{ text, format: "dub", h3Mode: "DUB", sections: {}, missing: [], warnings, charCount }`，
 `meta.dub.durationSeconds` 是台词预算用的时长（`options.durationSeconds` → 源视频 ffprobe →
 `null`）。首轮缺少 `<d>[Language]` 标签时会自动重试一次，`meta.repaired` 标出。
+
+`spec.mode=ideogram` 时返回 `PROMPT_MODE_UNSUPPORTED`，`detail` 说明 Ideogram 4.6 使用自然语言英文提示词、
+需直接在提示词卡手写（AI 优化只覆盖 H3 / 配音 / FaceFix）；工具页提示词助手也不会把结果写回 Ideogram 草稿。
 
 响应：
 
@@ -598,12 +601,12 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION` |
+| GET | `/api/spec/modes` | 生成模式元数据（`id` / `label` / `output` / `p0` / `requires`）与 `SPEC_VERSION`；共 **17** 个模式（含 `ideogram` 与隐藏的 `replay` / `dub`） |
 | GET | `/api/spec/defaults?mode=` | 指定模式的默认 Spec（省略 `mode` 时用 `ref2va-multi`，即工作台的默认模式） |
 | GET | `/api/minimal/profile?mode=&checkpoint=` | 极简生成配置：默认 Spec、`euler/8`、SelfLift `5+3/x2`、可选主模型列表与依赖状态；`mode` 仅接受 `t2v` / `i2v` / `fl2va-keyframes` / `ref2va-multi`，`checkpoint` 可选（缺省用 Singularity 默认模型） |
 | POST | `/api/spec/normalize` | 归一化 Spec，返回自动吸附产生的 `issues` 与 `summary` |
-| POST | `/api/validate` | 34 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34），额外返回显存 / 耗时 `estimate` |
-| POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件 |
+| POST | `/api/validate` | 36 条硬约束校验（后端权威，含 SelfLift V33 / 局部重绘 V34 / Ideogram V36），额外返回显存 / 耗时 `estimate` |
+| POST | `/api/command/preview` | 生成 argv、展示串、`.ps1` / `.bat` 片段；`{ engineExe }` 可覆盖可执行文件。`mode=ideogram` 时只生成图像渲染命令（见下） |
 | POST | `/api/command/export` | 导出脚本：`{ spec \| jobId, format: "ps1" \| "bat", path }` |
 
 `0.11.0` 新增的 Spec 字段（都可选，旧草稿缺省时按引擎默认）：
@@ -631,6 +634,34 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `latentUpscale.targetWidth` / `targetHeight` | `:size=WxH` 目标尺寸，32 的倍数且大于首段 |
 | `latentUpscale.splitSigma` | 可选 `:split=<sigma>`，`(0, 1)` |
 
+规则 36（`V36_*`，Ideogram 4.6 家族）在 `mode=ideogram` 或选中 Ideogram checkpoint 时启用：
+
+| code | 含义 |
+| --- | --- |
+| `V36_FAMILY` | Ideogram checkpoint 只能用于 `ideogram` 模式；该模式也必须选 Ideogram checkpoint |
+| `V36_ENGINE` | 需要 tela **0.5.21+**；引擎报告 `capabilities.ideogram=false` 也会阻断 |
+| `V36_SAMPLER` | 只支持 `euler` |
+| `V36_CFG` | CFG-free，`sampling.cfg` 必须为 `1.0` |
+| `V36_NEG_PROMPT` | 不读负面提示词，`prompt.negative` 必须为空 |
+| `V36_STEPS` | `sampling.steps` 必须 ≥ 1 |
+| `V36_DIT_QUANT` | `quant.dit` 只能是 `int8` / `bf16`；INT8 checkpoint 不能配 `bf16` |
+| `V36_REFS` | 只接受 0–3 张图片参考，不接受视频 / 音频 / `promptOnly`（`:prompt`） |
+| `V36_VIDEO` | 图片模式专属：`frames` 必须为 1；音频、首尾帧、knots / guidance / slg、extend、RefMod、dials、SelfLift 与长视频分窗字段都会被阻断 |
+| `V36_SIZE` | 短边 ≥ 256、长边 ≤ 8192、总像素 ≤ 4096×4096、长宽比 ≤ 6:1；`followRefSize` 对图片参考生效时跳过（命令不写尺寸） |
+| `V36_OUTPUT` | `output.format` 必须为 `png`；输出名后缀接受 `.png` / `.jpg` / `.jpeg` / `.webp`，其他后缀阻断 |
+
+`V30_STORYBOARD_SHOT_CAP`（block）按活动引擎限制整板镜头数：tela **0.6.1+ → 64**，旧引擎 / 未知版本 → 100；
+`V30_STORYBOARD_SHOTS` 仍是空故事板。
+
+`mode=ideogram` 时跳过 H3 专属的模型根 / checkpoint 可加载性检查，改跑 `V36_*`（`V36_FAMILY` 会拒绝 H3 checkpoint）；缺文件仍会报 `V22_MODEL_MISSING`。
+`/api/command/preview` 只输出 Ideogram 白名单参数：`--checkpoint`、可选 `--preset`、`--lora`、
+图片 `--ref`（不带 `:prompt` / 尺寸后缀）、`--width` / `--height`（跟随参考图时省略）或 `--size`、
+`--snapback`（`auto` 在 0–1 参考时省略、2–3 参考时发 `off`）、`--prompt @file`、`--steps`、`--sampler`、
+`--cfg`、`--quant dit=…` / `--quant text=…`、`--cuda-graph`、`--vram-budget`、`--seed`、
+`--metadata none`、`--name` 与 `-o`。**不会**出现 `--image-vae`、`--dwd-adapter`、shift / knots /
+guidance / slg / dial、audio、frames、crf、pix-fmt、keyframes、canvas / mask、window-*、extend、
+latent-upscaler、refmod、`--shots` 或 `--vae`（P1 由引擎自动发现 `flux2-vae.safetensors`）。
+
 隐藏模式 `replay` / `dub` 也会出现在 `/api/spec/modes` 的 `modes` 列表中（`replay` 带
 `hidden: true`）；工作台不展示它们，分别由作品库「1:1 回放」与 `#/tools/dub` 创建。
 
@@ -656,14 +687,14 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
   `unreachable` / `external`；音频 VAE 为必需（四个模式都默认 `audio=generate`）。
 - `profile.fixed`：页面展示用的固定参数和分辨率范围（`0.2–1.0 MP`，步长 `0.1`）。
 
-规则 22 的模型类阻断码（都在 `model.checkpoint` 字段上报，修复入口指向模型路径设置）：
+规则 22 的模型类问题码（都在 `model.checkpoint` 字段上报，修复入口指向模型路径设置）：
 
 | code | 含义 |
 | --- | --- |
 | `V22_MODEL_MISSING` | 模型根里没有该文件（也没选 preset） |
 | `V22_MODEL_UNRESOLVABLE` | 文件存在，但值的形式引擎取不到：相对路径落在角色目录的子目录里或来自外部根；按提示重选即可换成绝对路径 |
-| `V22_MODEL_ROOT_SCOPE` | 文本编码器 / 视频 VAE 只存在于外部（ComfyUI）目录；引擎按固定文件名只从模型根读取 |
-| `V22_MODEL_NAME_MISMATCH` | 模型根里该角色有文件，但引擎取不到：文件在子目录里，或名字不是引擎要的固定文件名（`tela doctor` 与主根目录一致时才能判定） |
+| `V22_MODEL_ROOT_SCOPE` | 文本编码器 / 视频 VAE 只存在于外部（ComfyUI）目录。tela <0.6.1 按固定文件名只从模型根读取（block）；0.6.1+ 会回退查找，降为 warn |
+| `V22_MODEL_NAME_MISMATCH` | 模型根里该角色有文件，但引擎取不到：文件在子目录里，或名字不是引擎要的固定文件名（`tela doctor` 与主根目录一致时才能判定）。0.6.1+ 因有 `COMFYUI_MODELS` / Hugging Face 缓存回退而降为 warn |
 | `V22_CHECKPOINT_UNLOADABLE` | 选中的 DiT 两种可加载格式都不是：既没有 `adaln_t_table`（剪枝格式），也不是完整的未剪枝 Comfy-Org 检查点（`time_embedder` + `token_refiner` / `condition_proj`），或量化描述不是 tela 的 int8 convrot。引擎会在加载权重时直接报错 |
 | `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED` | 未剪枝 Comfy-Org 检查点需要 tela **0.5.21+**（加载时把 AdaLN 投影为 rank-8）；当前引擎更旧。升级引擎或用 `tela quantize` 转成剪枝格式 |
 | `V22_UNPRUNED_DWD` | 未剪枝 checkpoint 与 `--dwd-adapter` 互斥：pi-H3 DWD 仍要求剪枝检查点 |
@@ -678,7 +709,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 - `.ps1` 写 UTF-8 with BOM，`.bat` 写 UTF-8 并加 `chcp 65001`。
 - 按 `jobId` 导出时复用 `job.json` 里保存的 argv，只把首项替换成当前活动引擎的可执行文件。
 
-生成模式（`app/spec.py` 的 `MODE_META`，共 14 个）：
+生成模式（`app/spec.py` 的 `MODE_META`，共 **17** 个）：
 
 | id | 名称 | 输出 | P0 | 素材槽（`inputs`） |
 | --- | --- | --- | --- | --- |
@@ -689,6 +720,7 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `fl2va-keyframes` | 首尾帧 FL2VA | mp4 | | `frames` |
 | `image-16mp` | 16.82 MP 静图 | png | ✅ | `refs` |
 | `image-4-8mp` | 4–8 MP 静图 | png | | `refs` |
+| `ideogram` | Ideogram 4.6 图像 | png | | `refs` |
 | `pih3-fast` | pi-H3 1.5 快速 | mp4 | | — |
 | `viggle-remake` | Viggle Remake | mp4 | | `refs` |
 | `long-video` | 长视频 | mp4 | | `refs` |
@@ -696,6 +728,8 @@ Spec 是工作台的唯一事实来源：所有控件只改 Spec，校验与命�
 | `inpaint` | 局部重绘 / FaceFix | mp4（图片画布 → png） | | `refs` |
 | `refmod` | RefMod 构建 | safetensors | | `refs` |
 | `quantize` | 量化 | safetensors | | — |
+| `replay` | 引擎回放 | mp4 | | — |
+| `dub` | 配音 | mp4 | | `dubSource` |
 
 `inputs` 表明该模式真正消费哪些素材槽（`refs` = 有序「添加素材」列表，`frames` = 首帧/尾帧），
 工作台据此隐藏其余控件；为空表示纯提示词模式，整个素材槽卡片不渲染。
@@ -709,7 +743,9 @@ GPU 控件，它只给 `fix.route` 跳到 `#/settings/diagnostics`。
 `estimate` 的 `level`（`ok` / `tight` / `block`）只按显存上限分级，但**硬件不支持时一律降为
 `block`** 并追加一条说明性 `note`，否则界面会读成「差一点就能跑」。`sm_75` 现在是受支持架构
 （`V01_GPU_ARCH` 不再拦它），但它是 `warn` 而不是 `ok`，因为官方包需要自编译 75 内核；引擎小于
-0.5.20 时校验另报 `V01_GPU_ENGINE_VERSION`。
+0.5.20 时校验另报 `V01_GPU_ENGINE_VERSION`。`mode=ideogram` 的显存按 DiT 权重
+`int8` 9.0 GB / `bf16` 18.0 GB 估算（不含 Qwen3-VL-8B 文本编码器与 Flux.2 VAE），耗时沿用 H3 公式并在
+`note` 里标注仅供参考。
 
 `POST /api/validate` 额外返回 `downloads`（清单计划，M3）：`modelIds` 是当前 spec 需要的模型
 （每角色取一个候选，已选 checkpoint 视为满足），`missing` / `missingRequired` 列出磁盘上还没有的文件
@@ -747,9 +783,9 @@ k·stepFrames/24 .. (k·stepFrames+windowFrames)/24 秒`），所以界面上的
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/storyboards` | 列表 `{ storyboards }`：`id` / `title` / `shotCount` / `createdAt` / `updatedAt`，按 `savedAtEpoch`（缺失时用 mtime）倒序；损坏或不合法 id 的文件直接跳过 |
-| GET | `/api/storyboards/limits` | 上限与默认值 `{ limits }`：`maxShots`（100）、`defaultFrames`（取自 `default_spec("storyboard")`，不在这里重复数字）、`maxShotPrompt`（8000）、`maxBytes`（2 MiB）。**必须注册在 `/{id}` 之前**，否则 `limits` 会被当成一个故事板 id |
+| GET | `/api/storyboards/limits` | 上限与默认值 `{ limits }`：`maxShots` 跟随活动引擎（tela **0.6.1+ → 64**，旧引擎 / 未知版本 → 100）、`defaultFrames`（取自 `default_spec("storyboard")`，不在这里重复数字）、`maxShotPrompt`（8000）、`maxBytes`（2 MiB）。**必须注册在 `/{id}` 之前**，否则 `limits` 会被当成一个故事板 id |
 | GET | `/api/storyboards/{id}` | 单个故事板 `{ storyboard }`：`id` / `title` / `shots` / `spec` / `shotCount` / `createdAt` / `updatedAt`；不存在或损坏 → `404 STORYBOARD_NOT_FOUND` |
-| POST | `/api/storyboards` | 新建 / 保存 `{ id?, title, shots, spec }` → `{ storyboard }`。`id` 为空就生成 `sb-YYYYMMDD-HHMMSS-mmm-NNN`；镜头超过 100 条直接截断；写盘前跑 `prepare_spec` |
+| POST | `/api/storyboards` | 新建 / 保存 `{ id?, title, shots, spec }` → `{ storyboard }`。`id` 为空就生成 `sb-YYYYMMDD-HHMMSS-mmm-NNN`；存储上限 100 条（超过直接截断，引擎上限以 `/api/storyboards/limits` 为准）；写盘前跑 `prepare_spec` |
 | POST | `/api/storyboards/import` | 导入 `{ path }` → `{ shots }`（已按引擎白名单清洗）。见下方「导入」 |
 | POST | `/api/storyboards/export` | 导出 `{ path, shots }` → `{ ok, path, sizeBytes, shots }`；用原生保存框选路径，后端写**裸镜头数组**。扩展名必须是 `.json`，空镜头 / 目录不存在 → `400 STORYBOARD_EXPORT_INVALID` |
 | DELETE | `/api/storyboards/{id}` | 删除 `{ ok, id }`；不存在 → `404 STORYBOARD_NOT_FOUND` |
@@ -944,7 +980,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/models` | 模型目录扫描（缓存 10 秒），按角色分组；`root` 为主根，`roots` 是全部扫描根（主根 + 显式配置的只读 ComfyUI 目录），每个条目带 `root`、`isPrimary` 与 `engineResolvable`（后者为 `true` 才表示引擎真能打开：只有主根角色目录顶层的文件才算，扫描本身会递归）；DiT 条目另有 `engineLoadable`（是否存在能打开它的引擎版本；`null` = 头部读不出来）与 `ditLayout`（`pruned` / `unpruned` / `unsupported`，未剪枝需 tela 0.5.21+，版本门在校验里） |
+| GET | `/api/models` | 模型目录扫描（缓存 10 秒），按角色分组；`root` 为主根，`roots` 是全部扫描根（主根 + 显式配置的只读 ComfyUI 目录），每个条目带 `root`、`isPrimary` 与 `engineResolvable`（后者为 `true` 才表示引擎真能打开：只有主根角色目录顶层的文件才算，扫描本身会递归）；DiT 条目另有 `modelFamily`（`h3` / `ideogram4`）、`engineLoadable`（是否存在能打开它的引擎版本；`null` = 头部读不出来）与 `ditLayout`（`pruned` / `unpruned` / `ideogram4` / `unsupported`，未剪枝需 tela 0.5.21+，版本门在校验里） |
 | POST | `/api/models/scan` | 强制刷新扫描 |
 | GET | `/api/models/prefs` | 模型选择器的用户偏好（目前只有收藏）：`{ favorites: string[] }`。收藏保存在 `config/model-prefs.json`，不进 `settings.json`，按绝对路径大小写不敏感去重 |
 | POST | `/api/models/favorite` | 添加 / 取消收藏 `{ path, favorite }`，返回 `{ favorites }`（完整列表）；`path` 为空、相对路径、超长或收藏超上限时返回 `400 MODEL_FAVORITE_PATH_INVALID`。重复调用幂等 |
