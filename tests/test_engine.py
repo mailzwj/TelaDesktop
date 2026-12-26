@@ -610,3 +610,91 @@ def test_capabilities_unpruned_checkpoints_version_gated(
     manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
     monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
     assert manager.capabilities(refresh=True)["unprunedCheckpoints"] is True
+
+
+def test_capabilities_gate_ideogram_on_0_5_21(
+    manager: EngineManager, tmp_path: Path, monkeypatch, fake_probe
+) -> None:
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    help_text = "Usage: tela render --prompt <text> --steps <n> --snapback <on|off>\n"
+
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.20.zip", "0.5.20"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+    old = manager.capabilities(refresh=True)
+    assert old["ideogram"] is False
+    assert old["modelFamilies"] == ["h3"]
+
+    # Install with the real probe so the fake exe reports its own version.
+    monkeypatch.setattr(engine_module, "run_capture", fake_probe)
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.21.zip", "0.5.21"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, help_text))
+    new = manager.capabilities(refresh=True)
+    assert new["ideogram"] is True
+    assert new["modelFamilies"] == ["h3", "ideogram4"]
+    assert new["probeVersion"] == engine_module.CAPABILITY_PROBE_VERSION
+
+
+def test_capabilities_storyboard_shots_cap_follows_version(
+    manager: EngineManager, tmp_path: Path, monkeypatch, fake_probe
+) -> None:
+    monkeypatch.setattr(engine_module.paths, "capabilities_dir", lambda: tmp_path / "capabilities")
+    manager.install_zip(make_engine_zip(tmp_path / "0.5.22.zip", "0.5.22"))
+    assert manager.capabilities(refresh=True)["storyboardMaxShots"] == 100
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    assert manager.capabilities(refresh=True)["storyboardMaxShots"] == 64
+
+
+def test_doctor_maps_the_0_6_1_shape_with_ideogram(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.6.1.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["checkpoints"] == [
+        "minimax_h3_hybrid_fl2va_ref2va_b25-49-int4.safetensors",
+        "ideogram_4.6_int8_convrot.safetensors",
+    ]
+    assert models["checkpointFamilies"] == {
+        "minimax_h3_hybrid_fl2va_ref2va_b25-49-int4.safetensors": "h3",
+        "ideogram_4.6_int8_convrot.safetensors": "ideogram4",
+    }
+    assert models["families"] == ["h3", "ideogram4"]
+    assert models["h3Ready"] is True
+    assert models["ideogramReady"] is True
+    assert models["videoVaeDec"] is True
+    assert doctor["ok"] is True
+    assert doctor["issues"] == []
+
+
+def test_doctor_accepts_ideogram_only_model_tree(
+    manager: EngineManager, tmp_path: Path, monkeypatch
+) -> None:
+    manager.install_zip(make_engine_zip(tmp_path / "0.6.1.zip", "0.6.1"))
+    fixture = Path(__file__).parent / "fixtures" / "doctor-0.6.1.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["models"]["checkpoints"] = [
+        {
+            "name": "ideogram_4.6_int8_convrot.safetensors",
+            "family": "ideogram4",
+            "bytes": 9663676416,
+            "capabilities": {"audio": False, "image": True, "video": False},
+        }
+    ]
+    payload["models"]["text_encoders"] = ["qwen3vl_8b_int8_convrot.safetensors"]
+    payload["models"]["vaes"] = ["flux2-vae.safetensors"]
+    monkeypatch.setattr(engine_module, "run_capture", lambda *a, **k: (0, json.dumps(payload)))
+
+    doctor = manager.doctor()
+
+    models = doctor["models"]
+    assert models["h3Ready"] is False
+    assert models["ideogramReady"] is True
+    assert models["videoVaeDec"] is False
+    models_check = next(check for check in doctor["checks"] if check["id"] == "models")
+    assert models_check["status"] == "ok"
+    assert not any(issue["code"] == "MODELS_MISSING" for issue in doctor["issues"])

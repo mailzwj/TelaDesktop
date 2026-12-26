@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from . import paths
 from .hardware import detect_gpu, max_cuda_for_driver
+from .spec import storyboard_max_shots
 from .util import (
     atomic_write_json,
     cuda_key,
@@ -53,7 +54,7 @@ GITHUB_REPO = "sfumato-ai/tela"
 # Bump when ``capabilities()`` learns a new value-level field.  Old cache files
 # were written by an older probe; without the bump an upgraded app keeps
 # serving them and the new fields look "unsupported" until a manual refresh.
-CAPABILITY_PROBE_VERSION = 4
+CAPABILITY_PROBE_VERSION = 5
 
 
 class EngineError(Exception):
@@ -410,6 +411,11 @@ class EngineManager:
             # so an upgrade does not hide the control until the probe is refreshed.
             cached.setdefault("latentUpscaler", version_key(version) >= (0, 5, 20))
             cached.setdefault("unprunedCheckpoints", version_key(version) >= (0, 5, 21))
+            cached.setdefault("ideogram", version_key(version) >= (0, 5, 21))
+            cached.setdefault(
+                "modelFamilies", ["h3", "ideogram4"] if version_key(version) >= (0, 5, 21) else ["h3"]
+            )
+            cached.setdefault("storyboardMaxShots", storyboard_max_shots(version))
             return cached
 
         rc, out = run_capture([str(exe), "--help"], timeout=30, env=self._env_provider())
@@ -449,6 +455,11 @@ class EngineManager:
             # 0.5.21 added load-time rank-8 AdaLN projection, which is what lets
             # a Comfy-Org *unpruned* H3 checkpoint load. Invisible in --help.
             "unprunedCheckpoints": version_key(version) >= (0, 5, 21),
+            # Ideogram 4.6 arrived in 0.5.21; the family list stays "h3" on
+            # older engines so the UI does not offer an unloadable model line.
+            "ideogram": version_key(version) >= (0, 5, 21),
+            "modelFamilies": ["h3", "ideogram4"] if version_key(version) >= (0, 5, 21) else ["h3"],
+            "storyboardMaxShots": storyboard_max_shots(version),
             # ``--preview vae`` hard-fails a render when the TAEH3 file is
             # missing, so only offer it when the help text proves the value is
             # accepted. ``linear`` arrived with the same HUD rewrite.
@@ -537,6 +548,26 @@ class EngineManager:
             or bool(models.get("video_vae_enc"))
             or bool(h3_video_vaes)
         ) and not missing_video_vae
+        checkpoint_families = {
+            str(item.get("name") or ""): str(item.get("family") or "")
+            for item in raw_checkpoints
+            if isinstance(item, dict) and str(item.get("name") or "")
+        }
+        # Older engines do not report `family`; fall back to the known filenames.
+        for name in checkpoints:
+            if not checkpoint_families.get(name):
+                checkpoint_families[name] = "ideogram4" if "ideogram" in name.lower() else "h3"
+        families = sorted(
+            {checkpoint_families[name] for name in checkpoints if checkpoint_families.get(name)}
+        )
+        text_encoder_names = [str(name) for name in (models.get("text_encoders") or [])]
+        vae_names = [str(name) for name in vaes]
+        ideogram_ready = (
+            "ideogram4" in families
+            and not missing_text
+            and any("qwen3vl_8b" in name.lower() for name in text_encoder_names)
+            and any("flux2" in name.lower() and "vae" in name.lower() for name in vae_names)
+        )
         checks = []
 
         gpu_ok = (
@@ -581,16 +612,26 @@ class EngineManager:
                 "detail": driver_detail,
             }
         )
-        models_ok = bool(checkpoints) and has_text_encoder and has_video_vae
+        h3_complete = bool(checkpoints) and has_text_encoder and has_video_vae
+        ideogram_complete = ideogram_ready
+        models_ok = h3_complete or ideogram_complete
+        family_bits = []
+        if h3_complete:
+            family_bits.append("H3")
+        if ideogram_complete:
+            family_bits.append("Ideogram 4.6")
+        models_detail = (
+            f"{len(checkpoints)} 个 DiT"
+            + (f"（{' / '.join(family_bits)}）" if family_bits else "")
+            + f" · 文本编码器 {'有' if has_text_encoder else '缺失'}"
+            + f" · 视频 VAE {'有' if has_video_vae else '缺失'}"
+        )
         checks.append(
             {
                 "id": "models",
                 "label": "模型文件",
                 "status": "ok" if models_ok else "warn",
-                "detail": (
-                    f"{len(checkpoints)} 个 DiT · 文本编码器 {'有' if has_text_encoder else '缺失'} · "
-                    f"视频 VAE {'有' if has_video_vae else '缺失'}"
-                ),
+                "detail": models_detail,
             }
         )
         media_ok = bool(media.get("ffmpeg")) and bool(media.get("ffprobe"))
@@ -664,6 +705,10 @@ class EngineManager:
             "models": {
                 "dir": models.get("dir"),
                 "checkpoints": checkpoints,
+                "checkpointFamilies": checkpoint_families,
+                "families": families,
+                "h3Ready": h3_complete,
+                "ideogramReady": ideogram_complete,
                 # tela >= 0.5.18 renamed the doctor JSON models block: the
                 # singular boolean keys (text_encoder / video_vae_dec /
                 # audio_vae) became plural arrays (text_encoders / vaes /
