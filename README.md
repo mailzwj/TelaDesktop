@@ -13,7 +13,7 @@ llama.cpp / FFmpeg，以及**你主动使用云端提示词助手 / 素材理解
 
 | | |
 | --- | --- |
-| 当前版本 | **`0.18.1`**（2026-12-25），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
+| 当前版本 | **`0.18.2`**（2026-12-26），发布包见 [GitHub Releases](https://github.com/mailzwj/TelaDesktop/releases/latest) |
 | 平台 | Windows 10/11 x64，NVIDIA RTX 20/30/40/50 系与 GTX 16 系（`sm_75` / `sm_86` / `sm_89` / `sm_120` / `sm_121`）；`sm_75` 需用 tela 源码自编译含 75 内核的引擎 |
 | 形态 | 单实例桌面进程，WebView2 窗口 + 本地 FastAPI，SPA 与 API 同源 |
 | 许可 | 本项目 Apache-2.0；tela 引擎与其模型权重另有协议，见[协议与上游依赖](#协议与上游依赖) |
@@ -264,13 +264,14 @@ tests/                   pytest（不依赖真实引擎或 GPU）
 web/                     React 18 + TypeScript + Vite 前端
   src/pages/             Overview / Generate / AudioAsr / AudioClone / Queue / Library / Assets /
                          Presets / Tools / Storyboard / RefMod / Inpaint / Dub / PromptAssistant /
-                         Serve / Settings
+                         Serve / Tutorials / Settings
   src/components/        AppShell、workbench/、queue/、library/、storyboard/、refmod/、
                          inpaint/、prompt/、audio/、assets/、settings/
   src/lib/               api、queries、spec、router、useEvents、theme、mask、promptLanguage
-  src/stores/            Zustand：ui / live / toasts / workbench / update
+  src/stores/            Zustand：ui / live / toasts / workbench / update / mv
 resources/models/manifest.json   内置模型下载清单
 resources/skills/h3-prompt-writing/   H3 提示词技能（含 SOURCE.md 来源与 sha256）
+resources/tutorials/     内置视频教程清单 manifest.json 与每集抖音二维码 t01.png … t08.png
 installer/               NSIS 脚本、许可证、图标、版本资源模板
 docs/                    api.md（端点表）、usage.md（使用与排障）、history.md（交付日志）、
                          releases/（各版本发布说明）
@@ -304,6 +305,7 @@ main.py                  PyInstaller 入口（窗口版异常落盘）
 | `#/tools/dub` | 配音页（单视频 + 提示词，只重生成音频） |
 | `#/tools/inpaint` | 局部重绘 / FaceFix（画布 / 遮罩 / 参数 / 前后对比） |
 | `#/serve` | `tela serve` 控制台（启停 / `/health` / 释放显存 / 端点表 / 局域网开关） |
+| `#/tutorials` | 使用教程（侧栏「设置」下方的视频教程二维码，点击打开抖音 / 浏览器） |
 | `#/settings`、`#/settings/<tab>` | 设置：`general` / `paths` / `engine` / `tools`（依赖）/ `prompt` / `appearance` / `diagnostics` / `about` |
 | `#/soon/<key>` | 旧链接兼容层，统一重定向到 `#/serve`（`#/soon/tools` → `#/tools`） |
 
@@ -477,6 +479,7 @@ AdaLN 投影成 rank-8，不增加运行时显存。选择 checkpoint 时应用�
 | ✅ | 配方库（`#/presets`）：用户配方存 `config/presets/`，另有 5 个只读内置示例 |
 | ✅ | 任务结束的 Windows 通知（窗口不在前台时）与任务栏进度条；可在「设置 → 通用」关闭 |
 | ✅ | `tela serve` 控制台（`#/serve`）：启停、`/health` 状态、释放显存、端点表、局域网二次确认、与渲染互斥 |
+| ✅ | 使用教程（`#/tutorials`，侧栏「设置」下方）：按顺序展示 `resources/tutorials/` 的 8 集视频教程二维码，可放大扫码或用浏览器打开抖音链接 |
 | 🚧 | `tela serve` 在线试调表单（端点卡目前只提供 curl 复制） |
 | 🚧 | `tela quantize` 向导（工具页已留位，排期归平台化） |
 | 🚧 | 其余快捷键（`Ctrl+K` / `Ctrl+O` / `Ctrl+L` / `F1` / `Esc`；已实现 `Ctrl+Enter`、`Ctrl+S`、`Ctrl+,`、`Ctrl+1…8`、`F5`）、多语言、便携模式 |
@@ -555,8 +558,13 @@ Tela Desktop 本身不打包 tela 引擎（除非构建时显式传入 `-EngineD
 
 ## 版本记录
 
-当前 `0.18.1`（2026-12-25）。最近几个版本的要点：
+当前 `0.18.2`（2026-12-26）。最近几个版本的要点：
 
+- **0.18.2** —— 侧栏「设置」下方新增「使用教程」（`#/tutorials`）：按 `resources/tutorials/manifest.json`
+  的顺序展示 8 集视频教程二维码，点击放大扫码，或用系统浏览器打开抖音链接；二维码通过需要登录的
+  `GET /api/tutorials/{id}/qr` 提供，源文件随安装包分发。分镜生成期间切换页面不再丢失任务
+  （MV 步骤/输入/草稿与生成状态迁入全局 store），切回「MV 制作」仍能看到进行中的生成，完成后直接
+  进入分镜预览。
 - **0.18.1** —— 工作台与故事板的 checkpoint / LoRA 改用共享选择弹窗：文件夹分类、按文件名自动标签
   （精度 / 用途 / 步数 / 加速）、搜索、来源筛选、排序与收藏（后端 `config/model-prefs.json` 持久化）；
   checkpoint 选中后仍自动对齐 `quant.dit`，旧草稿缺失值仍以「旧值，请重选」保留；修复故事板全局素材行

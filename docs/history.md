@@ -16,6 +16,48 @@
 
 ---
 
+## 0.18.2 使用教程（视频教程二维码）（2026-12-26）
+
+> 侧栏「设置」下方新增「使用教程」入口（`#/tutorials`，不在设置页签内），页面从
+> `resources/tutorials/manifest.json` 读取 8 集视频教程，按清单顺序展示标题与二维码；
+> 标题 / 抖音链接全部来自该 JSON，前端不写死任何一集。新增 `app/tutorials.py`（清单校验、
+> 顺序保留、二维码路径，拒绝重复 id / 非 http(s) URL / 路径穿越）、`GET /api/tutorials`、
+> `GET /api/tutorials/{id}/qr`（PNG，`Cache-Control: private, max-age=3600`，未知 id 返回
+> `404 TUTORIAL_IMAGE_NOT_FOUND`）、`TUTORIALS_INVALID` → 500；`TelaDesktop.spec` 打包
+> `resources/tutorials/`。前端 `Tutorials.tsx` 复用 `Card` / `Badge` / `Modal` / `InlineAlert` /
+> `EmptyState`，二维码点击放大弹窗（白底，三套主题下不反色），每张卡片可「打开视频」走
+> `api.openExternal` 用系统浏览器打开抖音短链；`#/tutorials` 已加入可记忆路由，`Ctrl+1…8` 不变。
+> 同步 `docs/api.md`、`docs/usage.md`、`README.md`、`features.md`、`AGENTS.md`。
+>
+> 验证：`pytest` **1489 passed**（含新增 `tests/test_tutorials.py` 10 条：清单顺序、PNG 签名、
+> 路径穿越 / 图片缺失 / 重复 id / 非 http URL 拒绝、鉴权 403、二维码响应头、未知 id 404）；
+> `tsc --noEmit` 0 error；`pnpm build` 通过（1805 modules，`index-CE2eCu9s.js` 981,315 B /
+> `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version 0.18.2` 完整流水线通过（前端、PyInstaller、
+> 冒烟、NSIS）；冒烟 `/api/health` 返回 `version 0.18.2`。
+> 教程卡片标题固定两行高度（`height: calc(2 * 1.55em)`、`-webkit-line-clamp: 2`，并加 `title` 悬停显示完整标题），
+> 同一行卡片底部按钮对齐；`.tutorial-card .card-body` 与 `.tutorial-meta` 补 `flex: 1` 让按钮沉底。
+> 真实启动冒烟：`GET /api/tutorials` 按顺序返回 8 集、`GET /api/tutorials/t01/qr` 返回
+> `200 image/png`（141,076 B，`private, max-age=3600`）。
+>
+> 产物见 `docs/release-0.18.2.md`。
+>
+> **同版本重打包（2026-12-26）：MV 分镜生成中切换页面不再丢失任务。** 根因：分镜生成状态
+> （`stage` / `busy` / `draft` / `inputs` / `settings` 等）都在 `MvPage` 本地 state，路由切换
+> 会卸载页面、清空状态；页面卸载只是丢弃响应处理，后端请求仍在跑，回来时 `stage` 重置为
+> home。修复：新增 `web/src/stores/mv.ts`（Zustand store），把步骤、歌曲输入、分镜草稿、
+> 提示词校验/`touchedShots`、打开的项目、报错与 `storyboardBusy` 集中到全局 store；把
+> `generate()` 的请求/结果写入做成 store action `generateStoryboard()`，Promise 在页面卸载后
+> 继续完成并写回 store；`MvPage` 挂载时直接读 store，所以回到 `#/generate/mv` 仍显示
+> 「生成分镜」的 loading 与「取消生成」，完成后进入分镜预览（最近项目页会给「继续编辑」
+> 入口）；`startNew`、`backToRecent`、`persistDraft`、`deleteProject`、`projectId` 加载失败
+> 分别重置/保留正确状态（保存项目时清掉草稿、生成中新建 MV 会提示先等待或取消）。项目页
+> 路由仍以 `#/generate/mv/<id>` 为准。验证：`tsc --noEmit` 0 error；`pnpm build` 通过（1806
+> modules，`index-BuGjjAe7.js` 983,616 B / `index-CcrQLQF6.css` 136,440 B）；`build.ps1 -Version
+> 0.18.2` 完整流水线通过，冒烟 `/api/health` 为 `version 0.18.2`；安装包 24,129,127 B，
+> SHA256 `5DCA00BCCFF0054A945C17CECBB2CCC8723AB929CDEB287EC205FDAB51DA8D8F`（发布副本
+> `F:\TelaStudio-发布\TelaDesktop-Setup-0.18.2.exe` 同哈希）。**未做**真实 GUI 路由切换走查
+> （无浏览器自动化）。
+
 ## 0.18.1 模型选择器、批量删除与故事板修复（2026-12-25）
 
 > 需求：配置 ComfyUI 模型后 checkpoint / LoRA 下拉选项过多。按

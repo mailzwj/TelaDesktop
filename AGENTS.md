@@ -137,6 +137,7 @@ app/                     Python 后端
   updater.py             客户端自更新：GitHub Release 检查、安装包下载/校验、PowerShell 助手生成与启动
   updateservice.py       客户端自更新后台下载状态机 + SSE + 安装编排
   serve.py               tela serve 生命周期：启动 / /health 轮询 / 释放显存 / 停止 / 日志 / 局域网策略
+  tutorials.py           内置视频教程清单（resources/tutorials/manifest.json）：校验、顺序保留、二维码路径
   services.py            后台安装线程、进度状态机、SSE 事件
   events.py              线程安全事件总线 + SSE 流（心跳/重放）
   config.py              JSON 设置、深合并、路径解析、引擎环境变量
@@ -150,7 +151,7 @@ tests/                   pytest；假 tela.exe，不依赖 GPU/真实引擎
 web/                     React + TypeScript 前端
   public/theme-init.js   首屏防闪烁：读取 tela-theme 缓存并设置 data-theme
   src/App.tsx            QueryClient、首屏 bootstrap、主题与服务端 ui.theme 对齐、路由分发、Onboarding
-  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Inpaint（局部重绘）/ Serve（tela serve 控制台）/ Settings
+  src/pages/             Overview / Generate（工作台）/ Queue（队列）/ Library（作品库）/ Assets（模型资产）/ Presets（配方库）/ Tools（工具页）/ Storyboard（故事板编辑器）/ RefMod（构建向导）/ Inpaint（局部重绘）/ Serve（tela serve 控制台）/ Tutorials（使用教程）/ Settings
   src/pages/Presets.tsx  配方库页：内置示例 + 用户配方列表，加载 / 删除
   src/pages/Tools.tsx    工具页：故事板 / 提示词助手 / RefMod / 配音 / 局部重绘·FaceFix 卡片（仅工具入口）
   src/pages/StoryboardHome.tsx  故事板工具入口（`#/tools/storyboard`）：新建 / 最近的故事板两个二级入口
@@ -181,7 +182,7 @@ web/                     React + TypeScript 前端
   src/lib/maskPaint.ts   遮罩绘制：笔刷/矩形/填充操作模型、坐标映射、重放、全黑检测
   src/lib/useEvents.ts   EventSource + SSE 事件到 store/query 的桥接（engine.* 与 job.*）
   src/lib/router.ts      手写 hash 路由（含 #/queue/<jobId>）
-  src/stores/            Zustand：ui / live（含 jobEvents）/ toasts / workbench / update（更新弹窗）
+  src/stores/            Zustand：ui / live（含 jobEvents）/ toasts / workbench / update（更新弹窗）/ mv（MV 分镜草稿与生成中状态）
   src/styles.css         Tailwind v4 + 设计令牌 + 全局样式
 installer/               installer.nsi、LICENSE、version_info.txt 模板
 build.ps1                前端 → PyInstaller → 冒烟 → NSIS 流水线
@@ -216,6 +217,7 @@ README.md                用户向说明、开发/测试/打包、目录与数�
 - `#/tools/dub` → 配音页（单视频 + 提示词；只重生成音频，mp4 保留画面）
 - `#/tools/prompt` → 提示词助手全页（T2VA / I2VA / FL2VA / L2VA / Ref2VA）
 - `#/serve` → 本地服务控制台（`tela serve`：启停 / `/health` 状态 / 释放显存 / 端点表 / 局域网开关）
+- `#/tutorials` → 使用教程（`resources/tutorials/manifest.json` 驱动的视频教程二维码；侧栏排在「设置」下方）
 - `#/settings` 或 `#/settings/<tab>` → 设置；tab 为 `general`、`paths`、`engine`、`tools`、`prompt`、`appearance`、`diagnostics`、`about`
 - `#/soon/<key>` → **兼容旧链接**，现在统一重定向到 `#/serve`；`#/soon/tools` 重定向到 `#/tools`，都不落 404
 - 其他 → 404 页
