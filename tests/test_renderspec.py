@@ -232,6 +232,23 @@ def test_to_app_spec_maps_ideogram_snapback() -> None:
     assert spec["ideogram"] == {"snapback": "off", "followRefSize": False}
 
 
+def test_to_app_spec_maps_an_explicit_text_encoder() -> None:
+    raw = {
+        "prompt": "A cat",
+        "frames": 73,
+        "options": [
+            "checkpoint=h3.safetensors",
+            "text-encoder=D:\\comfy\\text_encoders\\qwen3vl_32b_custom.safetensors",
+            "steps=25",
+            "sampler=euler",
+        ],
+    }
+    spec, _issues = renderspec.to_app_spec(raw)
+    assert spec["model"]["textEncoder"] == (
+        "D:\\comfy\\text_encoders\\qwen3vl_32b_custom.safetensors"
+    )
+
+
 def test_to_app_spec_ideogram_follows_the_reference_size() -> None:
     raw = {
         "prompt": "Make it rainy",

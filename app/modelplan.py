@@ -65,7 +65,8 @@ def required_model_ids(spec: dict[str, Any], manifest: dict[str, Any]) -> list[s
         candidates.sort(key=lambda item: 0 if item.get("precision") == "int4" else 1)
         if candidates:
             needed.append(candidates[0]["id"])
-    text = _ids(models, "text_encoder")
+    explicit_text_encoder = str((spec.get("model") or {}).get("textEncoder") or "").strip()
+    text = [] if explicit_text_encoder else _ids(models, "text_encoder")
     # The W4A8 encoder is the universal one; NVFP4-AWQ is Blackwell-only.
     text.sort(key=lambda mid: 0 if "nvfp4" not in mid else 1)
     if text:

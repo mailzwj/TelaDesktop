@@ -1093,3 +1093,38 @@ def test_ideogram_emits_memory_and_accel_budget() -> None:
     args = build_args(spec, prompt_path="p.txt", output_path="o.png")
     assert args[args.index("--vram-budget") + 1] == "12"
     assert args[args.index("--cuda-graph") + 1] == "on"
+
+
+def test_ideogram_emits_selected_text_encoder() -> None:
+    spec = _ideogram_spec(
+        model={
+            "checkpoint": "ideogram_4.6_int8_convrot.safetensors",
+            "textEncoder": "D:/comfy/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+        }
+    )
+    args = build_args(spec, prompt_path="p.txt", output_path="o.png")
+    assert args[args.index("--text-encoder") + 1] == (
+        "D:/comfy/text_encoders/qwen3vl_8b_int8_convrot.safetensors"
+    )
+
+
+def test_h3_emits_selected_text_encoder() -> None:
+    spec = prepare_spec(
+        {
+            "mode": "t2v",
+            "model": {
+                "checkpoint": "h3.safetensors",
+                "textEncoder": "D:/comfy/text_encoders/qwen3vl_32b_custom.safetensors",
+            },
+            "prompt": {"text": "A cat"},
+        }
+    )[0]
+    args = build_args(spec, prompt_path="p.txt")
+    assert args[args.index("--text-encoder") + 1] == (
+        "D:/comfy/text_encoders/qwen3vl_32b_custom.safetensors"
+    )
+
+
+def test_text_encoder_flag_omitted_when_not_selected() -> None:
+    spec = prepare_spec({"mode": "t2v", "prompt": {"text": "A cat"}})[0]
+    assert "--text-encoder" not in build_args(spec, prompt_path="p.txt")

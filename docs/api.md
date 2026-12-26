@@ -687,13 +687,13 @@ latent-upscaler、refmod、`--shots` 或 `--vae`（P1 由引擎自动发现 `flu
   `unreachable` / `external`；音频 VAE 为必需（四个模式都默认 `audio=generate`）。
 - `profile.fixed`：页面展示用的固定参数和分辨率范围（`0.2–1.0 MP`，步长 `0.1`）。
 
-规则 22 的模型类问题码（都在 `model.checkpoint` 字段上报，修复入口指向模型路径设置）：
+规则 22 的模型类问题码（`V22_MODEL_MISSING` 也可上报在 `model.textEncoder` 字段；其余在 `model.checkpoint` 上报，修复入口指向模型路径设置）：
 
 | code | 含义 |
 | --- | --- |
 | `V22_MODEL_MISSING` | 模型根里没有该文件（也没选 preset） |
 | `V22_MODEL_UNRESOLVABLE` | 文件存在，但值的形式引擎取不到：相对路径落在角色目录的子目录里或来自外部根；按提示重选即可换成绝对路径 |
-| `V22_MODEL_ROOT_SCOPE` | 文本编码器 / 视频 VAE 只存在于外部（ComfyUI）目录。tela <0.6.1 按固定文件名只从模型根读取（block）；0.6.1+ 会回退查找，降为 warn |
+| `V22_MODEL_ROOT_SCOPE` | 文本编码器 / 视频 VAE 只存在于外部（ComfyUI）目录。tela <0.6.1 按固定文件名只从模型根读取（block）；0.6.1+ 会回退查找，降为 warn。显式选择了 `model.textEncoder`（`--text-encoder`）时跳过文本编码器这项检查；VAE 仍按固定名检查 |
 | `V22_MODEL_NAME_MISMATCH` | 模型根里该角色有文件，但引擎取不到：文件在子目录里，或名字不是引擎要的固定文件名（`tela doctor` 与主根目录一致时才能判定）。0.6.1+ 因有 `COMFYUI_MODELS` / Hugging Face 缓存回退而降为 warn |
 | `V22_CHECKPOINT_UNLOADABLE` | 选中的 DiT 两种可加载格式都不是：既没有 `adaln_t_table`（剪枝格式），也不是完整的未剪枝 Comfy-Org 检查点（`time_embedder` + `token_refiner` / `condition_proj`），或量化描述不是 tela 的 int8 convrot。引擎会在加载权重时直接报错 |
 | `V22_CHECKPOINT_UNPRUNED_UNSUPPORTED` | 未剪枝 Comfy-Org 检查点需要 tela **0.5.21+**（加载时把 AdaLN 投影为 rank-8）；当前引擎更旧。升级引擎或用 `tela quantize` 转成剪枝格式 |

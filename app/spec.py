@@ -548,6 +548,7 @@ def _base_spec() -> dict[str, Any]:
             "checkpoint": "",
             "preset": "",
             "loras": [],
+            "textEncoder": "",
             "dwdAdapter": "",
             "imageVae": "",
         },
@@ -863,6 +864,7 @@ def prepare_spec(raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "checkpoint": _as_str(model.get("checkpoint"), default_model["checkpoint"]),
         "preset": _as_str(model.get("preset"), default_model["preset"]),
         "loras": _normalize_loras(model.get("loras")),
+        "textEncoder": _as_str(model.get("textEncoder"), default_model["textEncoder"]),
         "dwdAdapter": _as_str(model.get("dwdAdapter"), default_model["dwdAdapter"]),
         "imageVae": _as_str(model.get("imageVae"), default_model["imageVae"]),
     }

@@ -119,8 +119,12 @@ Hugging Face 缓存回退查找，但仍建议把固定名文件放在主模型�
   也可以直接点击素材槽里的素材，把引用插入到当前光标位置。开窗渲染时（长视频）多一个
   **「分窗 · N 窗」** 标签：每个窗口一个输入框，标题标出该窗的时间区间，
   保存时自动用 ` || ` 拼成一条提示词。段数与窗口数不一致时会在编辑器和校验里同时提醒。
-- **参数**：checkpoint / LoRA / 采样 / 输出（帧数会提示吸附、尺寸强制 32 倍数）/
+- **参数**：checkpoint / text-encoder / LoRA / 采样 / 输出（帧数会提示吸附、尺寸强制 32 倍数）/
   分部件精度 / 加速与显存 / 专家模式附加 flag。
+  **text-encoder** 可选：下拉列出主模型根与 ComfyUI 只读目录里的 `text_encoders/` 文件；
+  主根顶层文件用裸名，ComfyUI 或子目录文件用绝对路径，通过 `--text-encoder` 传给引擎；
+  留空则按引擎默认名自动查找（界面会隐藏该控件当当前引擎不支持该参数）。
+  Ideogram 模式同样可选（默认自动找 `qwen3vl_8b_*`，也可以显式换用其它兼容文本编码器）。
   「专家模式」里还有 **guidance**（`off` / `linear` / `zero-star,tcfg,norm=…`，非 off/linear
   要求 CFG > 1.0）、**slg**（0–49 块索引，可带 `scale` / `range` / `rescale`）与 **dials**
   （裸名从模型根 `dials/`、`loras/dials/` 解析，可设强度与 `hold`）。输出区新增
@@ -147,7 +151,7 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
   - `off`：整体重绘。没有参考图时 `on` / `off` 不生效，界面会提示建议用 `auto`。
 - **`followRefSize`（跟随参考图尺寸）**：默认开；有图片参考时省略 `--width` / `--height` / `--size`，由引擎按第一张参考图决定尺寸，宽高比与 MP 控件会禁用并提示「跟随参考图 1」。没有图片参考时该开关不可用，仍按宽高比 / MP 生成。
 - **采样与提示词**：只支持 `euler`，界面不提供其他采样器；`cfg` 固定 1.0（CFG-free，负面提示词不生效且会被 `V36_NEG_PROMPT` 拦住）。提示词是**纯文本英文自然语言**，没有六段式 / 分窗 / 负面提示词 / `@` 素材菜单 / `<Picture N>` 引用，也不提供「AI 优化」；工具页提示词助手不会把 H3 结果写入 Ideogram 草稿，`/api/prompt/optimize` 会返回 Ideogram 专用说明的 `PROMPT_MODE_UNSUPPORTED`。
-- **参数面板**：只保留 Ideogram 用得到的项——`snapback`、`followRefSize`、checkpoint / LoRA、步数、`euler`、量化（只有 `dit` / `text`；`dit` 的显式值是 `int8` / `bf16`，`text` 提供「默认」/ `auto` / `int8` / `bf16`，两者都保留「默认」= 不写该字段）、`--cuda-graph`、`--vram-budget`、输出名 / 种子 / 元数据与专家附加参数；H3 的 preset、image-vae、dwd-adapter、shift / knots、crf / pixFmt、音频、分窗 / 加速窗口、ref-cache、extend / guidance / slg / dials、RefMod、SelfLift 等字段全部隐藏。切换模式时这些字段也会被清理：从 H3 草稿切到 Ideogram 会丢首尾帧、负面提示词与每张参考图的 `promptOnly` / 尺寸修饰，参考图本身保留。
+- **参数面板**：只保留 Ideogram 用得到的项——`snapback`、`followRefSize`、checkpoint / text-encoder / LoRA、步数、`euler`、量化（只有 `dit` / `text`；`dit` 的显式值是 `int8` / `bf16`，`text` 提供「默认」/ `auto` / `int8` / `bf16`，两者都保留「默认」= 不写该字段）、`--cuda-graph`、`--vram-budget`、输出名 / 种子 / 元数据与专家附加参数；H3 的 preset、image-vae、dwd-adapter、shift / knots、crf / pixFmt、音频、分窗 / 加速窗口、ref-cache、extend / guidance / slg / dials、RefMod、SelfLift 等字段全部隐藏。切换模式时这些字段也会被清理：从 H3 草稿切到 Ideogram 会丢首尾帧、负面提示词与每张参考图的 `promptOnly` / 尺寸修饰，参考图本身保留。
 - **尺寸范围**：短边 ≥ 256、长边 ≤ 8192、总像素 ≤ 4096×4096、长宽比 ≤ 6:1；MP 预设在 Ideogram 下过滤为 ≤16，**16.82 MP 不可用**。`followRefSize` 生效时尺寸由参考图决定，校验会跳过宽高范围检查。
 - **量化**：`quant.dit` 只接受 `int8` / `bf16`（界面「默认」= 省略该字段），校验只限制 `dit`；`quant.text` 在界面提供「默认」/ `auto` / `int8` / `bf16`，`text=auto` 会被接受并写出。其他 H3 量化部件在 Ideogram 下隐藏，不会进入命令。INT8 检查点不能配 `dit=bf16`，否则 `V36_DIT_QUANT` 在入队前阻断；bf16 权重用 bf16。显存预估按 int8 9.0 GB / bf16 18.0 GB 的 DiT 权重计，仍需另备 Qwen3-VL-8B 文本编码器与 Flux.2 VAE；耗时沿用 H3 公式，仅供参照。
 - **输出**：PNG 单帧。输出文件名后缀 `.png`（`.jpg` / `.jpeg` / `.webp` 也接受），其他后缀、或把 `output.format` 改成 png 以外的值都会被 `V36_OUTPUT` 拦住。`--vae` 在 P1 不暴露，引擎自动发现 `flux2-vae.safetensors`。

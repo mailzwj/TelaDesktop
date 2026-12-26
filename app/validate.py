@@ -1081,7 +1081,11 @@ def _rule_models(spec: dict[str, Any], ctx: ValidationContext, issues: list[dict
                 "route": "#/assets/downloads",
             }
     if "checkpoint" in requires and ctx.model_family != FAMILY_IDEOGRAM:
-        _rule_primary_root_roles(ctx, issues)
+        _rule_primary_root_roles(
+            ctx,
+            issues,
+            skip_text_encoder=bool(str((spec.get("model") or {}).get("textEncoder") or "").strip()),
+        )
         _rule_checkpoint_loadable(spec, ctx, issues)
 
 
@@ -1219,12 +1223,19 @@ def _same_path(left: str, right: str) -> bool:
         return left.rstrip("\\/").lower() == right.rstrip("\\/").lower()
 
 
-def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]]) -> None:
+def _rule_primary_root_roles(
+    ctx: ValidationContext,
+    issues: list[dict[str, Any]],
+    *,
+    skip_text_encoder: bool = False,
+) -> None:
     """Role assets the engine looks up by fixed name must live in the model root.
 
-    The engine resolves the video VAE, text encoder and image VAE by hardcoded
-    filename under ``<TELA_MODELS>/<role dir>`` — no recursion, no absolute-path
-    flag. Only ``--checkpoint`` / ``--lora`` accept a path. Two distinct traps:
+    The engine resolves the video VAE and image VAE by fixed filename under
+    ``<TELA_MODELS>/<role dir>`` unless an explicit path flag is given. With
+    ``model.textEncoder`` set, ``--text-encoder <path>`` names the encoder
+    directly (including one from a read-only ComfyUI root), so the text-encoder
+    role check is skipped. Two distinct VAE traps:
 
     * a merged root (ComfyUI) that has the file, which the engine will never
       read; the catalog knows this because the entry is not ``isPrimary``;
@@ -1257,6 +1268,8 @@ def _rule_primary_root_roles(ctx: ValidationContext, issues: list[dict[str, Any]
         # ComfyUI-shaped root can have video_vae_enc yet fail to decode).
         ("vae", "VAE", ("videoVaeDec",)),
     ):
+        if role == "text_encoder" and skip_text_encoder:
+            continue
         items = list(roles.get(role) or [])
         has_primary = any(item.get("isPrimary") for item in items)
 

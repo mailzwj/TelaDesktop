@@ -190,3 +190,11 @@ def test_bundled_manifest_plan_covers_a_render(tmp_path: Path) -> None:
 def test_ideogram_mode_requires_no_manifest_models() -> None:
     # P1: Ideogram weights are a manual HF download, not a manifest pack.
     assert required_model_ids(default_spec("ideogram"), _manifest()) == []
+
+
+def test_explicit_text_encoder_satisfies_the_text_role() -> None:
+    spec = default_spec("t2v")
+    spec["model"]["textEncoder"] = "D:/comfy/text_encoders/qwen3vl_32b_custom.safetensors"
+    ids = required_model_ids(spec, _manifest())
+    assert "text-int4" not in ids
+    assert "text-nvfp4" not in ids

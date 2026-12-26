@@ -351,6 +351,7 @@ def to_app_spec(raw: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any
             "checkpoint": _pick(options, "checkpoint") or str(raw.get("model") or ""),
             "preset": _pick(options, "preset"),
             "loras": loras,
+            "textEncoder": _pick(options, "text-encoder"),
             "dwdAdapter": _pick(options, "dwd-adapter"),
             "imageVae": _pick(options, "image-vae"),
         },

@@ -166,6 +166,9 @@ export function ParamsPanel({
   const supportsGuidance = !caps || (caps.flags ?? []).includes("--guidance");
   const supportsSlg = !caps || (caps.flags ?? []).includes("--slg");
   const supportsDials = !caps || (caps.flags ?? []).includes("--dial");
+  // `--text-encoder` lets the user pick an encoder explicitly (including one
+  // from a read-only ComfyUI root) instead of relying on auto-discovery.
+  const supportsTextEncoder = !caps || (caps.flags ?? []).includes("--text-encoder");
   const supportsExtend = !caps || (caps.flags ?? []).includes("--extend");
   const supportsLatent =
     !caps ||
@@ -385,6 +388,7 @@ export function ParamsPanel({
   );
   const loraOptions = useMemo(() => roleOptions(catalog, "lora"), [catalog]);
   const vaeOptions = useMemo(() => roleOptions(catalog, "vae"), [catalog]);
+  const textEncoderOptions = useMemo(() => roleOptions(catalog, "text_encoder"), [catalog]);
   const latentOptions = useMemo(
     () => roleOptions(catalog, "latent_upscaler"),
     [catalog],
@@ -499,6 +503,33 @@ export function ParamsPanel({
             loading={modelsQuery.isLoading}
             error={modelsQuery.isError ? "模型扫描失败，可到设置里确认模型根。" : null}
           />
+
+          {supportsTextEncoder && (
+            <label className="field" data-field="model.textEncoder">
+              <span className="field-label">text-encoder</span>
+              <Select
+                className="mono"
+                value={spec.model.textEncoder ?? ""}
+                onChange={(event) => setModel("textEncoder", event.target.value)}
+                aria-label="text-encoder"
+              >
+                <option value="">自动（引擎默认查找）</option>
+                {withCurrent(textEncoderOptions, spec.model.textEncoder ?? "").map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </Select>
+              <span className="field-hint">
+                {modelsQuery.data
+                  ? `text_encoders · ${textEncoderOptions.length} 个` +
+                    (modelsQuery.data.models.roots.length > 1
+                      ? `（含 ${modelsQuery.data.models.roots.length - 1} 个只读目录，ComfyUI 可选）`
+                      : "")
+                  : "扫描中…"}
+              </span>
+            </label>
+          )}
 
           {!isIdeogram && (
             <div className="form-grid-2">

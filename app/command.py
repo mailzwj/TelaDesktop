@@ -337,6 +337,7 @@ def _ideogram_argv(
         token = format_lora(lora)
         if token:
             argv.extend(["--lora", token])
+    _add(argv, "--text-encoder", model.get("textEncoder"))
     out = spec.get("output") or {}
     refs: list[dict[str, Any]] = []
     for ref in spec.get("refs") or []:
@@ -415,6 +416,7 @@ def _render_argv(
         token = format_lora(lora)
         if token:
             argv.extend(["--lora", token])
+    _add(argv, "--text-encoder", model.get("textEncoder"))
     _add(argv, "--dwd-adapter", model.get("dwdAdapter"))
     _add(argv, "--image-vae", model.get("imageVae"))
 

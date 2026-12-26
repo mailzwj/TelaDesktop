@@ -2191,3 +2191,74 @@ def test_primary_root_scope_downgrades_on_0_6_1(tmp_path: Path) -> None:
     assert all("COMFYUI_MODELS" in issue["message"] for issue in new_matches)
     assert all("不跨根" not in issue["hint"] for issue in new_matches)
     assert all("不跨根" not in issue["message"] for issue in new_matches)
+
+
+def _external_text_encoder(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    primary = tmp_path / "primary"
+    comfy = tmp_path / "comfy"
+    (primary / "diffusion_models").mkdir(parents=True)
+    (primary / "diffusion_models" / "dit.safetensors").write_bytes(b"x" * 16)
+    (primary / "vae").mkdir()
+    (primary / "vae" / "minimax_h3_video_vae_fp16.safetensors").write_bytes(b"x" * 16)
+    (comfy / "text_encoders").mkdir(parents=True)
+    encoder = comfy / "text_encoders" / "qwen3vl_32b_custom.safetensors"
+    encoder.write_bytes(b"x" * 16)
+    return primary, comfy, encoder, comfy / "text_encoders"
+
+
+def test_explicit_text_encoder_can_come_from_comfyui(tmp_path: Path) -> None:
+    primary, comfy, encoder, _ = _external_text_encoder(tmp_path)
+    catalog = scan_models([primary, comfy])
+    doctor = _doctor(tmp_path, primary, textEncoder=False)
+    spec = _spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "dit.safetensors", "textEncoder": str(encoder)},
+            "prompt": {"text": "hi"},
+        }
+    )
+    issues = validate_spec(spec, ValidationContext(models=catalog, doctor_models=doctor))
+    codes = _codes(issues)
+    assert "V22_MODEL_ROOT_SCOPE" not in codes
+    assert "V22_MODEL_NAME_MISMATCH" not in codes
+    assert "V22_MODEL_UNRESOLVABLE" not in codes
+
+
+def test_text_encoder_still_blocks_without_an_explicit_selection(tmp_path: Path) -> None:
+    primary, comfy, _, _ = _external_text_encoder(tmp_path)
+    catalog = scan_models([primary, comfy])
+    doctor = _doctor(tmp_path, primary, textEncoder=False)
+    spec = _spec(
+        {
+            "mode": "t2v",
+            "model": {"checkpoint": "dit.safetensors"},
+            "prompt": {"text": "hi"},
+        }
+    )
+    issue = _issue(
+        validate_spec(spec, ValidationContext(models=catalog, doctor_models=doctor)),
+        "V22_MODEL_ROOT_SCOPE",
+    )
+    assert issue["level"] == "block"
+    assert "文本编码器" in issue["message"]
+
+
+def test_missing_selected_text_encoder_blocks(tmp_path: Path) -> None:
+    primary, comfy, _, _ = _external_text_encoder(tmp_path)
+    catalog = scan_models([primary, comfy])
+    spec = _spec(
+        {
+            "mode": "t2v",
+            "model": {
+                "checkpoint": "dit.safetensors",
+                "textEncoder": "D:/comfy/text_encoders/missing.safetensors",
+            },
+            "prompt": {"text": "hi"},
+        }
+    )
+    issue = _issue(
+        validate_spec(spec, ValidationContext(models=catalog)),
+        "V22_MODEL_MISSING",
+    )
+    assert issue["field"] == "model.textEncoder"
+    assert issue["level"] == "block"

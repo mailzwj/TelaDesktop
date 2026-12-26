@@ -184,6 +184,7 @@ export function GeneratePage({
         // slots, negative prompt), so leaving their values behind would block
         // validation with no in-place fix; drop them when entering that mode.
         const enteringIdeogram = mode === "ideogram";
+        const sameFamily = (current.mode === "ideogram") === enteringIdeogram;
         // Keep assets + prompt; take the mode's sampling/output/quant defaults.
         setSpec({
           ...result.spec,
@@ -195,7 +196,14 @@ export function GeneratePage({
           prompt: enteringIdeogram
             ? { ...current.prompt, negative: "" }
             : current.prompt,
-          model: { ...result.spec.model, checkpoint: current.model.checkpoint, loras: current.model.loras },
+          model: {
+            ...result.spec.model,
+            checkpoint: current.model.checkpoint,
+            loras: current.model.loras,
+            // H3 modes share an encoder choice; Ideogram has its own 8B encoder,
+            // so do not carry an H3 selection across the family boundary.
+            textEncoder: sameFamily ? (current.model.textEncoder ?? "") : "",
+          },
           output: { ...result.spec.output, dir: current.output.dir, name: current.output.name, seed: current.output.seed },
         });
       } catch (error) {

@@ -431,7 +431,7 @@ Hugging Face 仓库，需登录后手动下载，命令见 [`docs/usage.md`](doc
 | ✅ | Ideogram 4.6 图像（`ideogram`）：0 张参考图 = 文生图、1–3 张图片参考 = 编辑，单帧 PNG；`snapback auto/on/off`、`followRefSize`、`euler` / 12 步 / CFG 1.0、`quant dit/text` 支持 `int8` / `bf16`；模型来自 Hugging Face gated 仓库，需手动下载 |
 | ✅ | 素材槽：图片 / 视频 / 音频（原生选择对话框、从作品库选，或从资源管理器拖入桌面 WebView2 窗口），顺序即 `<Picture N>`，图片尺寸修饰（`:max` / `:0.92mp`），上下排序；点击素材可把引用插入提示词光标处 |
 | ✅ | 六段式提示词分区编辑与纯文本双向同步、`@` 选择素材、彩色 `<Picture>` / `<Video>` / `<Audio>` 引用标签、台词标签计数、引用一致性检查 |
-| ✅ | 参数面板：checkpoint / LoRA / 采样 / 输出 / 分部件精度 / 加速与显存 / 专家模式 |
+| ✅ | 参数面板：checkpoint / text-encoder（可选，支持主模型根与 ComfyUI 只读目录，选中后以 `--text-encoder` 传给引擎）/ LoRA / 采样 / 输出 / 分部件精度 / 加速与显存 / 专家模式 |
 | ✅ | 帧数网格吸附、尺寸 32 倍数强制，输入时给预览提示，权威值来自后端 |
 | ✅ | 36 组 125 条硬约束分级校验、定位到控件、一键修复 |
 | ✅ | 命令预览（argv / 展示串 / PowerShell / 批处理）与 `.ps1` / `.bat` 导出 |

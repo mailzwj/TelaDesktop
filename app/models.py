@@ -547,6 +547,13 @@ def missing_models(
         problem = _unresolvable(catalog, path, "lora", f"model.loras.{index}.path", path)
         if problem:
             missing.append(problem)
+    text_encoder = str(model.get("textEncoder") or "").strip()
+    if text_encoder:
+        problem = _unresolvable(
+            catalog, text_encoder, "text_encoder", "model.textEncoder", text_encoder
+        )
+        if problem:
+            missing.append(problem)
     dwd = str(model.get("dwdAdapter") or "").strip()
     if dwd:
         problem = _unresolvable(catalog, dwd, "diffusion", "model.dwdAdapter", dwd)

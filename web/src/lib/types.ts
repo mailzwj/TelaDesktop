@@ -862,7 +862,7 @@ export interface Spec {
   specVersion: number;
   mode: string;
   engine: { version: string };
-  model: { checkpoint: string; preset: string; loras: SpecLora[]; dwdAdapter: string; imageVae: string };
+  model: { checkpoint: string; preset: string; loras: SpecLora[]; textEncoder?: string; dwdAdapter: string; imageVae: string };
   refs: SpecRef[];
   firstFrame: string;
   lastFrame: string;
