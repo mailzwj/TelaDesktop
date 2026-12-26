@@ -28,8 +28,9 @@
 
 页面顶部的 **「必读」** 列出默认参数、七项依赖（主模型 / Ref2VA LoRA / FL2VA LoRA / SelfLift / 文本编码器 /
 视频 VAE / **音频 VAE**）与模型目录结构。四个模式都默认生成语音，因此
-`vae/minimax_h3_audio_vae_fp32.safetensors` 缺失时页面会直接阻断；角色目录只认主模型根顶层，
-引擎不递归子目录，也不会跨根查找。极简生成每次打开都会重置，不写草稿。
+`vae/minimax_h3_audio_vae_fp32.safetensors` 缺失时页面会直接阻断；角色目录以主模型根顶层为准——
+0.5.22 及以前的引擎只认模型根（不递归子目录、也不跨根），0.6.1+ 还会从 `COMFYUI_MODELS` 与
+Hugging Face 缓存回退查找，但仍建议把固定名文件放在主模型根。极简生成每次打开都会重置，不写草稿。
 
 ## MV 制作
 
@@ -146,9 +147,9 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
   - `off`：整体重绘。没有参考图时 `on` / `off` 不生效，界面会提示建议用 `auto`。
 - **`followRefSize`（跟随参考图尺寸）**：默认开；有图片参考时省略 `--width` / `--height` / `--size`，由引擎按第一张参考图决定尺寸，宽高比与 MP 控件会禁用并提示「跟随参考图 1」。没有图片参考时该开关不可用，仍按宽高比 / MP 生成。
 - **采样与提示词**：只支持 `euler`，界面不提供其他采样器；`cfg` 固定 1.0（CFG-free，负面提示词不生效且会被 `V36_NEG_PROMPT` 拦住）。提示词是**纯文本英文自然语言**，没有六段式 / 分窗 / 负面提示词 / `@` 素材菜单 / `<Picture N>` 引用，也不提供「AI 优化」；工具页提示词助手不会把 H3 结果写入 Ideogram 草稿，`/api/prompt/optimize` 会返回 Ideogram 专用说明的 `PROMPT_MODE_UNSUPPORTED`。
-- **参数面板**：只保留 Ideogram 用得到的项——`snapback`、`followRefSize`、checkpoint / LoRA、步数、`euler`、量化（只有 `dit` / `text`，可选 `int8` / `bf16`）、`--cuda-graph`、`--vram-budget`、输出名 / 种子 / 元数据与专家附加参数；H3 的 preset、image-vae、dwd-adapter、shift / knots、crf / pixFmt、音频、分窗 / 加速窗口、ref-cache、extend / guidance / slg / dials、RefMod、SelfLift 等字段全部隐藏。切换模式时这些字段也会被清理：从 H3 草稿切到 Ideogram 会丢首尾帧、负面提示词与每张参考图的 `promptOnly` / 尺寸修饰，参考图本身保留。
+- **参数面板**：只保留 Ideogram 用得到的项——`snapback`、`followRefSize`、checkpoint / LoRA、步数、`euler`、量化（只有 `dit` / `text`；`dit` 的显式值是 `int8` / `bf16`，`text` 提供「默认」/ `auto` / `int8` / `bf16`，两者都保留「默认」= 不写该字段）、`--cuda-graph`、`--vram-budget`、输出名 / 种子 / 元数据与专家附加参数；H3 的 preset、image-vae、dwd-adapter、shift / knots、crf / pixFmt、音频、分窗 / 加速窗口、ref-cache、extend / guidance / slg / dials、RefMod、SelfLift 等字段全部隐藏。切换模式时这些字段也会被清理：从 H3 草稿切到 Ideogram 会丢首尾帧、负面提示词与每张参考图的 `promptOnly` / 尺寸修饰，参考图本身保留。
 - **尺寸范围**：短边 ≥ 256、长边 ≤ 8192、总像素 ≤ 4096×4096、长宽比 ≤ 6:1；MP 预设在 Ideogram 下过滤为 ≤16，**16.82 MP 不可用**。`followRefSize` 生效时尺寸由参考图决定，校验会跳过宽高范围检查。
-- **量化**：`quant.dit` 只接受 `int8` / `bf16`（`text` 也是这两档）。INT8 检查点不能配 `dit=bf16`，否则 `V36_DIT_QUANT` 在入队前阻断；bf16 权重用 bf16。显存预估按 int8 9.0 GB / bf16 18.0 GB 的 DiT 权重计，仍需另备 Qwen3-VL-8B 文本编码器与 Flux.2 VAE；耗时沿用 H3 公式，仅供参照。
+- **量化**：`quant.dit` 只接受 `int8` / `bf16`（界面「默认」= 省略该字段），校验只限制 `dit`；`quant.text` 在界面提供「默认」/ `auto` / `int8` / `bf16`，`text=auto` 会被接受并写出。其他 H3 量化部件在 Ideogram 下隐藏，不会进入命令。INT8 检查点不能配 `dit=bf16`，否则 `V36_DIT_QUANT` 在入队前阻断；bf16 权重用 bf16。显存预估按 int8 9.0 GB / bf16 18.0 GB 的 DiT 权重计，仍需另备 Qwen3-VL-8B 文本编码器与 Flux.2 VAE；耗时沿用 H3 公式，仅供参照。
 - **输出**：PNG 单帧。输出文件名后缀 `.png`（`.jpg` / `.jpeg` / `.webp` 也接受），其他后缀、或把 `output.format` 改成 png 以外的值都会被 `V36_OUTPUT` 拦住。`--vae` 在 P1 不暴露，引擎自动发现 `flux2-vae.safetensors`。
 - **手动下载 gated 权重**：Ideogram 4.6 dev 权重是 Hugging Face gated 仓库，需要先登录并接受许可；下载中心不代下一键。先 `huggingface-cli login`，再下载三个文件到模型根（本机需已有 `huggingface_hub`）：
 
@@ -161,7 +162,7 @@ RefMod 有独立的三步构建器（见下方「RefMod」）；局部重绘 / F
   ```
 
   目录名必须对应 `diffusion_models/`、`text_encoders/`、`vae/`；模型根不是默认位置时改 `--local-dir`。bf16 权重则把第一个文件名换成 `ideogram_4.6_bf16.safetensors`，并把 `quant.dit` 设为 `bf16`。
-- **就绪判定与 0.6.1 相关变化**：总览与 doctor 按家族判断模型是否就绪：Ideogram 需要 `ideogram4` 检查点 + `qwen3vl_8b*` 文本编码器 + `flux2*vae*`；缺失时会点名 Qwen3-VL-8B 文本编码器 / Flux.2 VAE。0.6.1 上故事板（无论 H3 还是 Ideogram）最多 64 镜，65–100 镜由 `V30_STORYBOARD_SHOT_CAP` 在入队前拦截；旧引擎或未知版本仍按 100。0.6.1+ 的模型解析还会从 `COMFYUI_MODELS` 与 Hugging Face 缓存回退，因此 `V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn；0.6.1 以下仍是 block。
+- **就绪判定与 0.6.1 相关变化**：总览与 doctor 按家族判断模型是否就绪：Ideogram 需要 `ideogram4` 检查点 + `qwen3vl_8b*` 文本编码器 + `flux2*vae*`；缺失时会点名 Qwen3-VL-8B 文本编码器 / Flux.2 VAE。0.6.1 上故事板（H3）每板最多 64 镜，65–100 镜由 `V30_STORYBOARD_SHOT_CAP` 在入队前拦截；**Ideogram 没有故事板模式**，Ideogram 检查点在故事板模式下会被 `V36_FAMILY` 拒绝。旧引擎或未知版本仍按 100。0.6.1+ 的模型解析还会从 `COMFYUI_MODELS` 与 Hugging Face 缓存回退，因此 `V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn；0.6.1 以下仍是 block。
 
 ## 提示词库（C07）
 
@@ -795,7 +796,7 @@ copies（1–10），「清空」等于不挂载。Viggle Remake 可以直接用
 ### 推荐引擎 0.6.1（`0.18.2` 起）
 
 - **默认推荐 `0.6.1`**。它是 Ideogram 4.6 的推荐与验证基线；`ideogram` 模式本身从 **0.5.21** 起启用（`V36_ENGINE` 按 0.5.21 做版本门；更低版本仍可继续用 H3）。
-- **`--shots` 上限 64 镜（0.6.1 起）**：一次 `render --shots` 最多 64 个镜头。应用按活动引擎版本取上限（0.6.1+ → 64，旧引擎 / 未知版本 → 100），故事板编辑器、导入截断、`V30_STORYBOARD_SHOT_CAP` 与 `GET /api/storyboards/limits` 都跟随。
+- **`--shots` 上限 64 镜（0.6.1 起）**：一次 `render --shots` 最多 64 个镜头（H3 故事板；Ideogram 没有故事板模式）。应用按活动引擎版本取上限（0.6.1+ → 64，旧引擎 / 未知版本 → 100），故事板编辑器、导入截断、`V30_STORYBOARD_SHOT_CAP` 与 `GET /api/storyboards/limits` 都跟随。
 - **模型解析多级回退（0.6.1 起）**：除 `TELA_MODELS` 外，引擎还会从 `COMFYUI_MODELS` 与 Hugging Face 缓存查找固定名模型。因此 0.6.1 上 `V22_MODEL_NAME_MISMATCH` / `V22_MODEL_ROOT_SCOPE` 由 block 降为 warn，并提示回退路径；能否真正加载仍以 doctor / 模型扫描为准。
 - **cu134 / cu128 资产选择**：`0.5.22` 起同时发布 `-cu134.zip`（CUDA 13.4，需要 R580 / CUDA 13.0 驱动）和
   `-cu128.zip`；应用按驱动支持的 CUDA 上限自动选：**CUDA 13.0+ 装 cu134，否则装 cu128**，
@@ -1186,13 +1187,13 @@ curl.exe -H "X-Tela-Access: <口令>" -H "X-Tela-Token: <会话令牌>" http://1
 - `tela doctor --json` 的 `models.dir` 可能与应用注入的 `TELA_MODELS` 不同；
   判断模型是否就绪一律以 `ModelCatalog` 扫描注入根的结果为准。doctor 的 `models` 只在
   两者目录一致时用于补充判断「引擎要的固定文件名与实际文件是否对得上」。
-- **复用 ComfyUI 目录有边界**：把模型根直接指向 `ComfyUI\models` 通常出不了片。引擎对
+- **复用 ComfyUI 目录有边界**：把模型根直接指向 `ComfyUI\models` 通常仍会缺固定名资产。引擎对
   `--checkpoint` / `--lora` / `--image-vae` 接受绝对路径，所以工作台、极简生成与 MV 都会把
-  外部目录里的 DiT / LoRA 以绝对路径传过去；但文本编码器与视频 VAE 是**按固定文件名从模型根读取**的，
-  不递归子目录、也不跨根查找，常见缺失是
-  `vae\minimax_h3_video_vae_int8_convrot.safetensors`。入队前的校验会拦下这类情况
-  （`V22_MODEL_ROOT_SCOPE` / `V22_MODEL_NAME_MISMATCH`），修复方式是把该文件复制或
-  硬链接进模型根。
+  外部目录里的 DiT / LoRA 以绝对路径传过去；文本编码器与视频 VAE 则在 0.5.22 及以前**只按固定
+  文件名从模型根读取**，不递归子目录、也不跨根查找，常见缺失是
+  `vae\minimax_h3_video_vae_int8_convrot.safetensors`。这些情况下 0.5.22 及以前的入队校验会拦下
+  （`V22_MODEL_ROOT_SCOPE` / `V22_MODEL_NAME_MISMATCH`）；tela 0.6.1+ 会回退到 `COMFYUI_MODELS` 与
+  Hugging Face 缓存查找，同一问题降为警告（仍建议把该文件复制或硬链接进主模型根）。
 - **ComfyUI 里的 checkpoint 只有两种能直接跑**：剪枝格式，或 tela **0.5.21+** 的未剪枝
   Comfy-Org 检查点。剪枝格式必须含 `adaln_t_table`，且 `comfy_quant` 描述的量化必须是 int8
   convrot（`{"format": "int8_tensorwise", "convrot": true, "convrot_groupsize": 256}`）。

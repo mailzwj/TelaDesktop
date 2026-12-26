@@ -357,9 +357,11 @@ downloads\           模型下载的 .part / .part.json / .state.json（不进�
 引擎的读取规则：
 
 - `--checkpoint` / `--lora` / `--image-vae` 既接受绝对路径，也接受相对 `TELA_MODELS` 的文件名；
-- **文本编码器与视频 VAE 只能放在模型根下**，引擎按固定文件名读取，不递归子目录、也不跨根查找。
+- **文本编码器与视频 VAE 按固定文件名读取**。0.5.22 及以前的引擎只从模型根读取，不递归子目录、
+  也不跨根查找，应用会在入队前拦下缺失文件；从 0.6.1 起，引擎还会回退到 `COMFYUI_MODELS` 与
+  Hugging Face 缓存查找，这类问题降为 V22 警告（仍推荐把固定名文件放在主模型根）。
   所以只把模型根指向 ComfyUI 目录通常会缺 `vae/minimax_h3_video_vae_int8_convrot.safetensors`
-  这类文件，入队前的校验会直接拦下并说明缺哪一个。
+  这类文件：0.5.22 及以前会被校验直接拦下，0.6.1+ 只给警告并提示回退查找。
 
 DiT 支持两种格式：剪枝检查点（含 `adaln_t_table`），以及 tela **0.5.21+** 可直接加载的未剪枝
 Comfy-Org 检查点（`minimax_h3_{fl2va,ref2va}_{bf16,int8_convrot}.safetensors`）。后者在加载时把
@@ -400,7 +402,7 @@ Hugging Face 仓库，需登录后手动下载，命令见 [`docs/usage.md`](doc
 | ✅ | 诊断：支持信息、doctor、日志查看、可脱敏的诊断 zip |
 | ✅ | 局域网访问（`--host` + 来源登记 + 可选访问口令与限速），仅限可信内网 |
 | ✅ | 可选内置 tela 引擎的安装包组件 |
-| ✅ | 推荐引擎 tela 0.6.1（`ideogram` 模式从 0.5.21 起启用）；0.6.1 起 `--shots` 上限 64 镜，模型解析会回退 `COMFYUI_MODELS` 与 Hugging Face 缓存 |
+| ✅ | 推荐引擎 tela 0.6.1（`ideogram` 模式从 0.5.21 起启用）；0.6.1 起 H3 故事板 `--shots` 上限 64 镜，模型解析会回退 `COMFYUI_MODELS` 与 Hugging Face 缓存 |
 | 🚧 | 不支持硬件（A100 / H100 等）的启动阻断 —— 阻断、支持范围解释与安装拦截均有自动化测试覆盖，仍缺真实机器验证；RTX 20 / GTX 16（`sm_75`）受支持但官方包无内核，一键安装/更新被拒、仅允许导入自编译 zip |
 
 ### 模型与资产
