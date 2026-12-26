@@ -89,6 +89,16 @@ DIT_LAYOUT_PRUNED = "pruned"
 DIT_LAYOUT_UNPRUNED = "unpruned"
 DIT_LAYOUT_UNSUPPORTED = "unsupported"
 
+MODEL_FAMILY_H3 = "h3"
+MODEL_FAMILY_IDEOGRAM = "ideogram4"
+DIT_LAYOUT_IDEOGRAM = "ideogram4"
+
+# Upstream `native/src/models/ideogram4/options.cpp` probes a checkpoint by
+# these two tensors under any of three prefixes. Everything else is H3 (or
+# unreadable, which callers treat as "unknown").
+_IDEOGRAM_REQUIRED_TENSORS = ("embed_image_indicator.weight", "input_proj.weight")
+_IDEOGRAM_PREFIXES = ("", "model.diffusion_model.", "diffusion_model.")
+
 
 def read_dit_layout(path: Path) -> str | None:
     """Classify a DiT checkpoint by the layout its AdaLN weights use.
@@ -162,6 +172,31 @@ def read_dit_layout(path: Path) -> str | None:
     except (OSError, ValueError, struct.error):
         return None
     return layout
+
+
+def read_checkpoint_family(path: Path) -> str | None:
+    """Classify a DiT checkpoint as ``h3`` or ``ideogram4`` from its header.
+
+    Mirrors the engine's ideogram4 probe. Returns ``None`` when the header
+    cannot be read so an odd file is never silently re-labelled.
+    """
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(8)
+            if len(raw) < 8:
+                return None
+            (length,) = struct.unpack("<Q", raw)
+            if length <= 0 or length > 64 * 1024 * 1024:
+                return None
+            header = json.loads(handle.read(length))
+    except (OSError, ValueError, struct.error):
+        return None
+    header.pop("__metadata__", None)
+    names = set(header)
+    for prefix in _IDEOGRAM_PREFIXES:
+        if all(prefix + key in names for key in _IDEOGRAM_REQUIRED_TENSORS):
+            return MODEL_FAMILY_IDEOGRAM
+    return MODEL_FAMILY_H3
 
 
 # LoRA headers are read on demand (selected files only), so a tiny memo keeps a
@@ -305,15 +340,19 @@ def scan_models(roots: Path | str | Sequence[Path | str]) -> dict[str, Any]:
                     if role == "diffusion":
                         # Header-only probe (~0.7 ms) so the dropdown can
                         # avoid offering checkpoints no tela release can open.
-                        # The layout is kept separately from the boolean: an
-                        # unpruned checkpoint needs tela >= 0.5.21, and that
-                        # gate lives in validation (which knows the engine
-                        # version) rather than in the scan.
-                        layout = read_dit_layout(path)
-                        entry["ditLayout"] = layout
-                        entry["engineLoadable"] = (
-                            None if layout is None else layout != DIT_LAYOUT_UNSUPPORTED
-                        )
+                        # Ideogram 4.6 has its own family, layout and load rule;
+                        # H3 keeps the pruned/unpruned/unsupported split.
+                        family = read_checkpoint_family(path)
+                        entry["modelFamily"] = family
+                        if family == MODEL_FAMILY_IDEOGRAM:
+                            entry["ditLayout"] = DIT_LAYOUT_IDEOGRAM
+                            entry["engineLoadable"] = True
+                        else:
+                            layout = read_dit_layout(path)
+                            entry["ditLayout"] = layout
+                            entry["engineLoadable"] = (
+                                None if layout is None else layout != DIT_LAYOUT_UNSUPPORTED
+                            )
                     roles[role].append(entry)
     for items in roles.values():
         # Primary-root entries win the bare-name lookup in ``find_model``, so

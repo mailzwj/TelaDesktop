@@ -281,3 +281,52 @@ def test_top_level_file_in_secondary_root_is_not_engine_resolvable(tmp_path: Pat
     assert missing_models(spec, catalog) == []
     entry = find_model(catalog, "h3.safetensors", "diffusion")
     assert engine_model_value(entry) == str(external)
+
+
+def _write_safetensors(path: Path, keys: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = {key: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]} for key in keys}
+    header = json.dumps(entries).encode()
+    path.write_bytes(struct.pack("<Q", len(header)) + header + b"\0\0")
+
+
+def test_read_checkpoint_family_detects_ideogram4_for_all_prefixes(tmp_path: Path) -> None:
+    from app.models import read_checkpoint_family
+
+    for index, prefix in enumerate(("", "model.diffusion_model.", "diffusion_model.")):
+        path = tmp_path / f"ideogram{index}.safetensors"
+        _write_safetensors(
+            path,
+            [prefix + "embed_image_indicator.weight", prefix + "input_proj.weight"],
+        )
+        assert read_checkpoint_family(path) == "ideogram4"
+
+    h3 = tmp_path / "h3.safetensors"
+    _write_safetensors(h3, ["adaln_t_table"])
+    assert read_checkpoint_family(h3) == "h3"
+
+    junk = tmp_path / "junk.safetensors"
+    junk.write_bytes(b"not a safetensors file")
+    assert read_checkpoint_family(junk) is None
+
+
+def test_scan_marks_ideogram_checkpoints_and_keeps_h3_layout(tmp_path: Path) -> None:
+    root = tmp_path / "models"
+    _write_safetensors(
+        root / "diffusion_models" / "ideogram_4.6_int8_convrot.safetensors",
+        [
+            "model.diffusion_model.embed_image_indicator.weight",
+            "model.diffusion_model.input_proj.weight",
+        ],
+    )
+    _write_safetensors(root / "diffusion_models" / "h3.safetensors", ["adaln_t_table"])
+
+    catalog = scan_models(root)
+    by_name = {item["name"]: item for item in catalog["roles"]["diffusion"]}
+    ideogram = by_name["ideogram_4.6_int8_convrot.safetensors"]
+    assert ideogram["modelFamily"] == "ideogram4"
+    assert ideogram["ditLayout"] == "ideogram4"
+    assert ideogram["engineLoadable"] is True
+    h3 = by_name["h3.safetensors"]
+    assert h3["modelFamily"] == "h3"
+    assert h3["ditLayout"] == "pruned"
