@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ArrowLeft,
@@ -23,17 +23,12 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import type {
-  AssetProbe,
   LlmStatus,
   MinimalProfile,
-  MvInputs,
   MvOptions,
-  MvProject,
   MvProjectSummary,
   MvPromptValidation,
-  MvRenderSettings,
   MvShot,
-  MvStoryboardResponse,
   MvStoryboardShot,
 } from "../lib/types";
 import type { BadgeTone } from "../components/ui";
@@ -60,17 +55,8 @@ import {
   ModelDependencyWarning,
 } from "../components/models/ModelDependencyStatus";
 import { MvReadDialog } from "../components/mv/MvReadDialog";
+import { useMvStore } from "../stores/mv";
 import { toast } from "../stores/toasts";
-
-const EMPTY_INPUTS: MvInputs = {
-  audioPath: "",
-  imagePath: "",
-  songName: "",
-  singerName: "网络歌手",
-  style: "",
-  lyrics: "",
-  durationS: 0,
-};
 
 const AUDIO_FILTERS = [
   { label: "音频", pattern: "*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus" },
@@ -136,36 +122,50 @@ export function MvPage({
 }) {
   usePageMeta("MV 制作", "歌曲 → 分镜 → 逐镜生成 → 合成");
 
-  const [stage, setStage] = useState<"home" | "input" | "storyboard" | "project">(
-    projectId ? "project" : "home",
-  );
-  const [project, setProject] = useState<MvProject | null>(null);
+  // The step, inputs, draft and generation flag live in the MV store: navigating
+  // away unmounts this page, and an in-flight storyboard request must survive
+  // that so the task shows up again when the user comes back.
+  const {
+    stage,
+    inputs,
+    audioProbe,
+    imageProbe,
+    draft,
+    settings,
+    storyboardBusy,
+    error,
+    project,
+    promptValidations,
+    touchedShots,
+    songNameTouched,
+    setStage,
+    setInputs,
+    setAudioProbe,
+    setImageProbe,
+    setDraft,
+    setSettings,
+    setError,
+    setProject,
+    setPromptValidations,
+    setTouchedShots,
+    setSongNameTouched,
+    generateStoryboard,
+    clearDraft,
+    startNew,
+  } = useMvStore();
+  /** Short-lived action flag for project-scoped requests (load/save/render/...). */
+  const [busy, setBusy] = useState("");
   const [projects, setProjects] = useState<MvProjectSummary[]>([]);
   const [options, setOptions] = useState<MvOptions | null>(null);
   const [llm, setLlm] = useState<LlmStatus | null>(null);
-  const [inputs, setInputs] = useState<MvInputs>(EMPTY_INPUTS);
-  const [audioProbe, setAudioProbe] = useState<AssetProbe | null>(null);
-  const [imageProbe, setImageProbe] = useState<AssetProbe | null>(null);
-  const [draft, setDraft] = useState<MvStoryboardResponse | null>(null);
-  const [settings, setSettings] = useState<Partial<MvRenderSettings>>({
-    checkpoint: "",
-    quantDit: "int8",
-    aspect: "16:9",
-    megapixels: 0.5,
-    sampler: "euler",
-    steps: 8,
-    selfLift: { enabled: true, stage1Steps: 5, scale: 2.0 },
-  });
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
   const [readOpen, setReadOpen] = useState(false);
   const [dependencyProfile, setDependencyProfile] = useState<MinimalProfile | null>(null);
   const [confirm, setConfirm] = useState<"reset" | "delete" | null>(null);
-  const [promptValidations, setPromptValidations] = useState<
-    Record<string, MvPromptValidation | null>
-  >({});
-  const [touchedShots, setTouchedShots] = useState<Set<string>>(new Set());
-  const songNameTouched = useRef(false);
+
+  // A project hash always wins over the restored step (`#/generate/mv` shows the
+  // step kept in the store, e.g. the storyboard draft or the in-flight
+  // generation). A failed project load navigates back to `#/generate/mv`.
+  const viewStage = projectId ? "project" : stage;
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -193,7 +193,7 @@ export function MvPage({
   useEffect(() => {
     // Every shot is a fixed ref2va-multi minimal spec, so the dependency state
     // is the same model probe 极简生成 uses, evaluated for the selected model.
-    if (stage !== "storyboard" && stage !== "project") return;
+    if (viewStage !== "storyboard" && viewStage !== "project") return;
     if (!options && !settings.checkpoint) return;
     let cancelled = false;
     api
@@ -207,11 +207,14 @@ export function MvPage({
     return () => {
       cancelled = true;
     };
-  }, [options, settings.checkpoint, stage]);
+  }, [options, settings.checkpoint, viewStage]);
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
+    setError("");
+    // A different project hash must not flash the previously opened project.
+    if (project?.id !== projectId) setProject(null);
     setBusy("load");
     api
       .mvProject(projectId)
@@ -219,12 +222,13 @@ export function MvPage({
         if (cancelled) return;
         setProject(result.project);
         setSettings(result.project.render);
-        setStage("project");
       })
       .catch((err) => {
         if (!cancelled) {
           setError(errorText(err));
           setStage("home");
+          // Leave the dead project hash so the page is usable again.
+          onNavigate(MV_HASH);
         }
       })
       .finally(() => {
@@ -236,12 +240,12 @@ export function MvPage({
   }, [projectId]);
 
   useEffect(() => {
-    if (stage !== "input" || llm) return;
+    if (viewStage !== "input" || llm) return;
     void api.llm().then(setLlm).catch(() => undefined);
-  }, [stage, llm]);
+  }, [viewStage, llm]);
 
   useEffect(() => {
-    if (!project) return;
+    if (viewStage !== "project" || !project) return;
     if (project.status !== "rendering" && project.final.status !== "rendering") return;
     const timer = window.setInterval(async () => {
       try {
@@ -252,19 +256,7 @@ export function MvPage({
       }
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [project?.id, project?.status, project?.final.status]);
-
-  const startNew = () => {
-    setInputs(EMPTY_INPUTS);
-    setAudioProbe(null);
-    setImageProbe(null);
-    setDraft(null);
-    setProject(null);
-    setError("");
-    songNameTouched.current = false;
-    setSettings((current) => ({ ...current, locked: false }));
-    setStage("input");
-  };
+  }, [project?.id, project?.status, project?.final.status, viewStage]);
 
   const backToRecent = () => {
     // The header button lives on the same route as the input/storyboard steps
@@ -300,7 +292,7 @@ export function MvPage({
         ...current,
         audioPath: path,
         durationS: asset.durationS ?? 0,
-        songName: songNameTouched.current ? current.songName : fileStem(asset.name),
+        songName: songNameTouched ? current.songName : fileStem(asset.name),
       }));
     } catch (err) {
       setError(errorText(err));
@@ -330,32 +322,6 @@ export function MvPage({
     }
   };
 
-  const generate = async () => {
-    setError("");
-    if (!inputs.audioPath) return setError("请选择歌曲音频文件");
-    if (!inputs.imagePath) return setError("请选择歌手形象参考图");
-    if (!inputs.songName.trim()) return setError("歌名不能为空");
-    if (!inputs.durationS) return setError("无法读取歌曲时长");
-    setBusy("storyboard");
-    try {
-      const result = await api.mvStoryboard({
-        audioPath: inputs.audioPath,
-        imagePath: inputs.imagePath,
-        songName: inputs.songName.trim(),
-        singerName: inputs.singerName.trim() || "网络歌手",
-        style: inputs.style,
-        lyrics: inputs.lyrics,
-      });
-      setDraft(result);
-      setStage("storyboard");
-      toast.success("分镜已生成", `共 ${result.shotCount} 个镜头`);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy("");
-    }
-  };
-
   const cancelStoryboard = async () => {
     try {
       await api.mvCancelStoryboard();
@@ -375,7 +341,8 @@ export function MvPage({
     }));
   };
 
-  const updateDraftPrompt = (key: string, prompt: string) => {    setTouchedShots((current) => {
+  const updateDraftPrompt = (key: string, prompt: string) => {
+    setTouchedShots((current) => {
       if (current.has(key)) return current;
       const next = new Set(current);
       next.add(key);
@@ -406,7 +373,10 @@ export function MvPage({
       });
       setProject(created.project);
       setSettings(created.project.render);
-      setStage("project");
+      // The draft is now a saved project; the project route renders from the
+      // server copy. Drop the draft so a later visit does not resurrect it.
+      clearDraft();
+      setStage("home");
       onNavigate(mvHash(created.project.id));
       void refreshProjects();
       toast.success("项目已保存", "确认好分镜后点“开始生成”");
@@ -562,7 +532,7 @@ export function MvPage({
     : project?.render.selfLift?.enabled !== false;
   const draftSelfLiftEnabled = settings.selfLift?.enabled ?? true;
   const dependencySelfLiftEnabled =
-    stage === "project" ? selfLiftEnabled : draftSelfLiftEnabled;
+    viewStage === "project" ? selfLiftEnabled : draftSelfLiftEnabled;
   const mvDependencies = useMemo(
     () => (dependencyProfile?.dependencies ?? []).filter((dep) => dep.key !== "loraFl2va"),
     [dependencyProfile],
@@ -630,8 +600,24 @@ export function MvPage({
         </InlineAlert>
       )}
 
-      {stage === "home" && (
+      {viewStage === "home" && (
         <div style={{ display: "grid", gap: 16 }}>
+          {storyboardBusy && (
+            <InlineAlert tone="info" title="分镜正在生成">
+              切到其他页面也不会中断；完成后回到这里即可看到分镜预览。
+              <button type="button" className="link-btn" onClick={() => setStage("input")}>
+                查看进度
+              </button>
+            </InlineAlert>
+          )}
+          {draft && !storyboardBusy && (
+            <InlineAlert tone="info" title="有未保存的分镜草稿">
+              已生成 {draft.shotCount} 个镜头，尚未保存为项目。
+              <button type="button" className="link-btn" onClick={() => setStage("storyboard")}>
+                继续编辑
+              </button>
+            </InlineAlert>
+          )}
           <MvCard
             title="新建 MV"
             icon={<Clapperboard size={15} />}
@@ -688,7 +674,7 @@ export function MvPage({
         </div>
       )}
 
-      {stage === "input" && (
+      {viewStage === "input" && (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.26fr) minmax(280px, 0.66fr)", gap: 16 }}>
           <MvCard
             title="1 · 歌曲与歌手"
@@ -737,7 +723,7 @@ export function MvPage({
                   <Input
                     value={inputs.songName}
                     onChange={(event) => {
-                      songNameTouched.current = true;
+                      setSongNameTouched(true);
                       setInputs((current) => ({ ...current, songName: event.target.value }));
                     }}
                     placeholder="默认取音频文件名"
@@ -801,15 +787,20 @@ export function MvPage({
               <Button
                 variant="primary"
                 icon={<Wand2 size={16} />}
-                onClick={() => void generate()}
-                loading={busy === "storyboard"}
-                disabled={Boolean(busy && busy !== "storyboard")}
+                onClick={() => void generateStoryboard()}
+                loading={storyboardBusy}
+                disabled={Boolean(busy)}
               >
                 生成分镜
               </Button>
-              {busy === "storyboard" && (
+              {storyboardBusy && (
                 <Button variant="ghost" icon={<X size={15} />} onClick={() => void cancelStoryboard()}>
                   取消生成
+                </Button>
+              )}
+              {draft && (
+                <Button variant="ghost" onClick={() => setStage("storyboard")}>
+                  返回分镜预览
                 </Button>
               )}
               <Button variant="ghost" onClick={() => setStage("home")}>
@@ -820,7 +811,7 @@ export function MvPage({
         </div>
       )}
 
-      {stage === "storyboard" && draft && (
+      {viewStage === "storyboard" && draft && (
         <div style={{ display: "grid", gap: 16 }}>
           <MvCard
             title="2 · 分镜预览"
@@ -1012,15 +1003,16 @@ export function MvPage({
                     icon={<Save size={16} />}
                     onClick={() => void persistDraft()}
                     loading={busy === "save"}
+                    disabled={storyboardBusy}
                   >
                     确认并保存
                   </Button>
                   <Button
                     variant="warning"
                     icon={<RefreshCw size={16} />}
-                    onClick={() => void generate()}
-                    loading={busy === "storyboard"}
-                    disabled={Boolean(busy && busy !== "storyboard")}
+                    onClick={() => void generateStoryboard()}
+                    loading={storyboardBusy}
+                    disabled={Boolean(busy)}
                   >
                     重新生成覆盖
                   </Button>
@@ -1034,7 +1026,7 @@ export function MvPage({
         </div>
       )}
 
-      {stage === "project" && project && (
+      {viewStage === "project" && project && (
         <div style={{ display: "grid", gap: 16 }}>
           <MvCard
             title={project.title}
@@ -1326,7 +1318,7 @@ export function MvPage({
         </div>
       )}
 
-      {stage === "project" && !project && (
+      {viewStage === "project" && !project && (
         <MvCard title="正在读取项目" icon={<Loader2 size={15} className="spin" />}>
           <Spinner /> 正在读取项目…
         </MvCard>
