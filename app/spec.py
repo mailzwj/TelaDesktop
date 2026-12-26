@@ -45,7 +45,7 @@ SHOT_CAP_STORYBOARD_0_6_1 = 64
 
 def storyboard_max_shots(engine_version: str | None) -> int:
     """Stories per ``--shots`` call: tela 0.6.1 lowered its cap to 64."""
-    if engine_version and version_key(str(engine_version)) >= (0, 6, 1):
+    if engine_version and version_key(str(engine_version).strip()) >= (0, 6, 1):
         return SHOT_CAP_STORYBOARD_0_6_1
     return MAX_STORYBOARD_SHOTS
 

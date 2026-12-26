@@ -6,8 +6,10 @@ import pytest
 
 from app.spec import (
     DEFAULT_MODE,
+    IMAGE_MODES,
     MODE_IDS,
     MODE_META,
+    VIDEO_MODES,
     SpecError,
     default_spec,
     dimensions_for,
@@ -18,6 +20,7 @@ from app.spec import (
     prepare_spec,
     snap_dimension,
     snap_frames,
+    storyboard_max_shots,
 )
 
 
@@ -944,6 +947,10 @@ def test_default_spec_ideogram_is_single_frame_png() -> None:
     assert spec["model"]["preset"] == ""
     assert spec["model"]["imageVae"] == ""
     assert mode_inputs("ideogram") == ["refs"]
+    assert "ideogram" in MODE_IDS
+    assert MODE_IDS.index("ideogram") == MODE_IDS.index("image-4-8mp") + 1
+    assert "ideogram" not in IMAGE_MODES
+    assert "ideogram" not in VIDEO_MODES
 
 
 def test_prepare_ideogram_forces_image_only_fields() -> None:
@@ -979,9 +986,30 @@ def test_prepare_ideogram_forces_image_only_fields() -> None:
     assert spec["ideogram"] == {"snapback": "auto", "followRefSize": False}
 
 
-def test_storyboard_max_shots_follows_the_engine_version() -> None:
-    from app.spec import storyboard_max_shots
+def test_prepare_ideogram_leaves_sampling_untouched() -> None:
+    prepared, _ = prepare_spec(
+        {"mode": "ideogram", "sampling": {"shift": "3/3", "knots": "1,2"}}
+    )
+    assert prepared["sampling"]["shift"] == "3/3"
+    assert prepared["sampling"]["knots"] == "1,2"
 
-    assert storyboard_max_shots("0.5.22") == 100
-    assert storyboard_max_shots("0.6.1") == 64
-    assert storyboard_max_shots("") == 100
+
+@pytest.mark.parametrize(
+    ("engine_version", "expected"),
+    [
+        ("0.5.22", 100),
+        (None, 100),
+        ("", 100),
+        ("0.6", 100),
+        ("not-a-version", 100),
+        (" 0.6.1", 64),
+        ("0.6.1", 64),
+        ("0.6.10", 64),
+        ("0.7.0", 64),
+        ("v0.6.1", 64),
+    ],
+)
+def test_storyboard_max_shots_follows_the_engine_version(
+    engine_version: str | None, expected: int
+) -> None:
+    assert storyboard_max_shots(engine_version) == expected
