@@ -1521,6 +1521,28 @@ def test_ideogram_catalog_without_flux2_vae_is_not_ready(app_env) -> None:
     assert boot["models"]["ideogramVae"] is False
 
 
+def test_h3_ready_requires_a_video_vae_but_ready_stays_legacy(app_env) -> None:
+    client, ctx, tmp_path = app_env
+    client.get("/")
+
+    root = tmp_path / "models"
+    (root / "diffusion_models").mkdir(parents=True)
+    (root / "diffusion_models" / "h3_int8.safetensors").write_bytes(b"x" * 16)
+    (root / "text_encoders").mkdir()
+    (root / "text_encoders" / "qwen3vl_int8_convrot.safetensors").write_bytes(b"x" * 16)
+    client.put("/api/settings", json={"patch": {"paths": {"models": str(root)}}})
+    ctx.models.scan(refresh=True)
+
+    state = ctx.effective_models_state()
+
+    assert state["h3Ready"] is False
+    assert state["ready"] is True
+
+    boot = client.get("/api/bootstrap").json()["doctor"]["models"]
+    assert boot["h3Ready"] is False
+    assert "h3" in boot["families"]
+
+
 def test_storyboard_limits_follow_the_active_engine(app_env, fake_probe) -> None:
     client, ctx, tmp_path = app_env
     client.get("/")

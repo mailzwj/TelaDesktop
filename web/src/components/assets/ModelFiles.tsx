@@ -256,6 +256,39 @@ export function ModelImport({ roles, onChanged }: { roles: string[]; onChanged: 
             在浏览器打开夸克网盘，下载并解压后，用上方「选择文件并导入」放进对应角色目录。
           </span>
         </div>
+        <div className="model-import-links">
+          <span className="field-label">Ideogram 4.6（gated Hugging Face）</span>
+          <div className="row gap-2 wrap">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<ExternalLink size={13} />}
+              onClick={() => {
+                void api.openExternal("https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy").catch(() => {
+                  toast.error("无法打开链接", "Ideogram 4.6（gated Hugging Face）");
+                });
+              }}
+            >
+              打开 Hugging Face 仓库
+            </Button>
+          </div>
+          <span className="muted small">
+            三个权重位于 gated 仓库 <code className="mono">ideogram-ai/Ideogram-4.6-dev-Comfy</code>：需先在仓库页接受许可并运行{" "}
+            <code className="mono">huggingface-cli login</code>，再下载到模型根的对应目录：
+          </span>
+          <span className="muted small">
+            <code className="mono">diffusion_models/ideogram_4.6_int8_convrot.safetensors</code>（或同目录{" "}
+            <code className="mono">ideogram_4.6_bf16.safetensors</code>）
+            <br />
+            <code className="mono">text_encoders/qwen3vl_8b_int8_convrot.safetensors</code>（或同目录{" "}
+            <code className="mono">qwen3vl_8b_bf16.safetensors</code>）
+            <br />
+            <code className="mono">vae/flux2-vae.safetensors</code>
+          </span>
+          <span className="muted small">
+            下载中心不代下 gated 权重，也不会自动下载；请手动放置后用上方「选择文件并导入」。
+          </span>
+        </div>
         <p className="muted small">
           只接受 .safetensors / .gguf / .bin / .pt / .ckpt；.safetensors 会先校验文件头，损坏或半截的下载会被拒绝。
           同名文件不会覆盖。

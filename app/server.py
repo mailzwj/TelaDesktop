@@ -1428,7 +1428,16 @@ class AppContext:
             and "vae" in str(item.get("name") or "").lower()
             for item in vae_items
         )
-        h3_ready = any(family != "ideogram4" for family in families) and text
+        h3_video_vae = any(
+            "video" in str(item.get("name") or "").lower()
+            and "vae" in str(item.get("name") or "").lower()
+            for item in vae_items
+        )
+        # `h3Ready` mirrors doctor's H3 completeness (including the video VAE),
+        # while the legacy `ready` flag keeps its broader diffusion+text
+        # behavior for existing callers/tests.
+        h3_ready = any(family != "ideogram4" for family in families) and text and h3_video_vae
+        legacy_ready = any(family != "ideogram4" for family in families) and text
         ideogram_ready = "ideogram4" in families and ideogram_text and ideogram_vae
         return {
             "root": str(catalog.get("root") or ""),
@@ -1442,7 +1451,7 @@ class AppContext:
             "ideogramReady": ideogram_ready,
             "ideogramText": ideogram_text,
             "ideogramVae": ideogram_vae,
-            "ready": h3_ready or ideogram_ready,
+            "ready": legacy_ready or ideogram_ready,
             "source": "catalog",
         }
 
