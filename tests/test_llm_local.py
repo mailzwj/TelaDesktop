@@ -471,6 +471,7 @@ def test_chat_empty_with_thinking_off_reports_cache_retry_when_still_empty(
         [
             _chat_payload("", finish="length", reasoning=""),
             _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("", finish="length", reasoning=""),
         ],
         bodies,
     )
@@ -482,9 +483,173 @@ def test_chat_empty_with_thinking_off_reports_cache_retry_when_still_empty(
             enable_thinking=False,
             reasoning_budget=0,
         )
+    assert len(bodies) == 3
+    assert bodies[1].get("cache_prompt") is False
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert bodies[2]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[2]["reasoning_budget_tokens"] > 0
+    assert "finish_reason=length" in excinfo.value.detail
+
+
+def test_chat_empty_with_thinking_off_and_cache_disabled_uses_thinking_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("recovered prompt", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=16384,
+        enable_thinking=False,
+        prompt_cache=False,
+        reasoning_budget=0,
+    )
+    assert result.content == "recovered prompt"
     assert len(bodies) == 2
-    assert "retried_with_thinking_off=no" in excinfo.value.detail
-    assert "retried_without_prompt_cache=yes" in excinfo.value.detail
+    assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[1]["reasoning_budget_tokens"] > 0
+    assert bodies[1].get("cache_prompt") is False
+
+
+def test_chat_control_token_loop_is_treated_as_empty_and_retried(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload(
+                "<|message_model|><|content_thinking|><|end_message|>" * 2,
+                finish="stop",
+                completion=16,
+            ),
+            _chat_payload("recovered prompt", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=4096,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    assert result.content == "recovered prompt"
+    assert len(bodies) == 2
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": True}
+
+
+def test_chat_empty_with_thinking_off_stop_uses_thinking_fallback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="stop", completion=1),
+            _chat_payload("recovered prompt", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = _local_server(tmp_path, thinking=False).chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=4096,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    assert result.content == "recovered prompt"
+    assert len(bodies) == 2
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": True}
+
+
+def test_thinking_off_fallback_is_remembered_for_following_calls(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [
+            _chat_payload("", finish="length", reasoning=""),
+            _chat_payload("first", finish="stop", completion=20),
+            _chat_payload("second", finish="stop", completion=20),
+        ],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    server = _local_server(tmp_path, thinking=False)
+    first = server.chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=2048,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    second = server.chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=2048,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    assert (first.content, second.content) == ("first", "second")
+    assert len(bodies) == 3
+    assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[2]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[2]["reasoning_budget_tokens"] == 256
+
+
+def test_inkling_thinking_off_starts_with_bounded_thinking_budget(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _model(
+        tmp_path / "llm" / "Inkling-2-Mini-GGUF" / "Inkling-2-Mini-UD-Q4_K_XL.gguf"
+    )
+    server = _local_server(tmp_path, thinking=False)
+    server._model = scan_llm_models([tmp_path])[0]
+    bodies: list[dict] = []
+    fake = FakeClient([_chat_payload("ok", finish="stop", completion=2)], bodies)
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    result = server.chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=2048,
+        enable_thinking=False,
+        prompt_cache=False,
+    )
+    assert result.content == "ok"
+    assert bodies[0]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert bodies[0]["reasoning_budget_tokens"] == 256
+
+
+def test_inkling_thinking_off_hides_internal_reasoning_deltas(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _model(
+        tmp_path / "llm" / "Inkling-2-Mini-GGUF" / "Inkling-2-Mini-UD-Q4_K_XL.gguf"
+    )
+    server = _local_server(tmp_path, thinking=False)
+    server._model = scan_llm_models([tmp_path])[0]
+    bodies: list[dict] = []
+    fake = FakeClient(
+        [_chat_payload("ok", finish="stop", completion=2, reasoning="secret thoughts")],
+        bodies,
+    )
+    monkeypatch.setattr(httpx, "Client", lambda **_kwargs: fake)
+    deltas: list[dict] = []
+    result = server.chat(
+        [{"role": "user", "content": "make a prompt"}],
+        max_tokens=2048,
+        enable_thinking=False,
+        prompt_cache=False,
+        cancel=threading.Event(),
+        on_delta=deltas.append,
+    )
+    assert result.content == "ok"
+    assert not any(delta.get("kind") == "reasoning" for delta in deltas)
+    assert any(delta.get("kind") == "content" for delta in deltas)
 
 
 def test_chat_can_disable_prompt_cache_up_front(tmp_path: Path, monkeypatch) -> None:
@@ -587,6 +752,37 @@ def test_chat_cancel_streams_so_it_stops_before_full_answer(tmp_path: Path, monk
         )
     assert excinfo.value.code == "LLM_CANCELLED"
     assert bodies[0]["stream"] is True
+
+
+def test_idle_watchdog_does_not_stop_while_a_request_is_active(
+    tmp_path: Path,
+) -> None:
+    server = _local_server(tmp_path, thinking=False)
+    server._state = "ready"
+    server._process = FakeProcess()
+    server._started_at = 0
+    server._last_used = 0
+    server._clock = lambda: 10000
+    server._active_requests = 1
+    stopped: list[dict] = []
+    server.stop = lambda **kwargs: stopped.append(kwargs)  # type: ignore[method-assign]
+    calls = 0
+
+    def sleep(_seconds: float) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise StopIteration
+
+    server._sleep = sleep
+    with pytest.raises(StopIteration):
+        server._watch()
+    assert stopped == []
+
+    server._active_requests = 0
+    calls = 0
+    server._watch()
+    assert stopped == [{"reason": "idle"}]
 
 
 class _Health(BaseHTTPRequestHandler):

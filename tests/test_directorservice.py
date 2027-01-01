@@ -308,6 +308,70 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
     assert final_path.is_file()
 
 
+def test_regenerate_one_shot_after_full_render_is_not_blocked_by_the_lock(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Rerunning a single finished shot must be allowed while others stay done.
+
+    The render lock protects parameter changes after a completed render; it
+    must not reject the one-shot rerun endpoint, which is the documented way
+    to remake one segment.  Only the target becomes pending; the others keep
+    their videos and the film is re-merged afterwards.
+    """
+    _fake_media(monkeypatch)
+    store, service, runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["status"] = "rendered"
+    project["assets"]["items"][0]["image"]["path"] = str(tmp_path / "a.png")
+    project["assets"]["items"][0]["image"]["styleBase"] = "BASE_ANIME"
+    (tmp_path / "a.png").write_bytes(b"png")
+    project["stages"]["g0"] = "confirmed"
+    project["stages"]["compile"] = "confirmed"
+    project["shots"] = [
+        {
+            "index": index,
+            "title": f"段{index}",
+            "durationS": 8.0,
+            "subjectIds": ["a1"],
+            "anchorIds": [],
+            "cuts": [{"n": 1, "at": 0.0, "framing": "medium", "angle": "side", "camera": "static", "action": "x.", "dialogue": []}],
+            "ambient": "",
+            "music": "N/A",
+            "seam": "hard-cut",
+            "status": "pending",
+            "prompt": {
+                "text": f"subject_definitions:\n...\n\ndetailed_description:\nThe visual style is {_STYLE_ANIME}. A man stands in a room."
+            },
+            "attempts": 0,
+            "jobId": "",
+            "rawPath": "",
+            "videoPath": "",
+            "keepFrames": 0,
+            "generationFrames": 0,
+            "error": "",
+        }
+        for index in (1, 2)
+    ]
+    store.save(project)
+    service.start_render(project["id"])
+    settled = _wait(store, project["id"], lambda p: p["stages"]["render"] in {"done", "failed"})
+    assert settled["stages"]["render"] == "done", settled.get("final")
+    assert [shot["status"] for shot in settled["shots"]] == ["succeeded", "succeeded"]
+
+    service.regenerate_shot(project["id"], 2)
+    settled = _wait(store, project["id"], lambda p: p["stages"]["render"] in {"done", "failed"})
+    assert settled["stages"]["render"] == "done", settled.get("final")
+    assert settled["shots"][0]["status"] == "succeeded"
+    assert settled["shots"][1]["status"] == "succeeded"
+    # Only one new render was submitted by the rerun; the finished one is not
+    # remade just because its sibling was regenerated.
+    render_specs = [spec for spec in runner.specs if spec["mode"] == "ref2va-multi"]
+    assert len(render_specs) == 3
+    assert render_specs[-1]["output"]["name"] == "shot_002"
+    assert settled["final"]["status"] == "done"
+    assert Path(settled["final"]["path"]).is_file()
+
+
 def test_asset_voice_binding_validates_role_and_file(tmp_path: Path) -> None:
     store, service, _runner, _jobs = _service(tmp_path)
     project = _project(store)

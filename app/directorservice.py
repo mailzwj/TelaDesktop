@@ -615,7 +615,7 @@ class DirectorService:
         return self.store.update(project_id, mutate)
 
     # -- render ---------------------------------------------------------
-    def start_render(self, project_id: str) -> dict[str, Any]:
+    def start_render(self, project_id: str, *, allow_done: bool = False) -> dict[str, Any]:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise DirectorError("已有导演任务在进行", "DIRECTOR_BUSY")
@@ -633,7 +633,7 @@ class DirectorService:
                     raise DirectorError(f"第 {shot.get('index')} 段提示词已过期，请重编", "DIRECTOR_PROMPT_STALE")
             self._require_prompt_style(project)
             self._require_asset_style(project)
-            if any(str(s.get("status") or "") == "succeeded" for s in shots):
+            if any(str(s.get("status") or "") == "succeeded" for s in shots) and not allow_done:
                 raise DirectorError("已有分镜生成完成，如需重跑请先重置渲染", "DIRECTOR_RENDER_LOCKED")
             for shot in shots:
                 for voice in shot_voice_assets(project, shot):
@@ -893,7 +893,11 @@ class DirectorService:
         target["error"] = ""
         target["attempts"] = 0
         self.store.save(project)
-        return self.start_render(project_id)
+        # Other shots may already be ``succeeded``; rerunning one shot must not
+        # hit the render lock that protects parameter changes after a complete
+        # render.  Only the reset shot is pending, so the worker remakes it and
+        # then re-merges the whole film.
+        return self.start_render(project_id, allow_done=True)
 
     # -- feed export ----------------------------------------------------
     def export_feed(self, project_id: str) -> dict[str, Any]:

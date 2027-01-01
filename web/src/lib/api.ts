@@ -581,7 +581,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ session, png }),
     }),
-  mediaUrl: (path: string) => `/api/media/preview?path=${encodeURIComponent(path)}`,
+  mediaUrl: (path: string, version?: string | number) =>
+    `/api/media/preview?path=${encodeURIComponent(path)}${
+      version ? `&v=${encodeURIComponent(String(version))}` : ""
+    }`,
 
   // -- jobs (M1-C) ------------------------------------------------------
   jobs: (status = "", limit = 200) =>

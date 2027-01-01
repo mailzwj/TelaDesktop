@@ -1111,7 +1111,10 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
   成片直接使用引擎产出的网格帧数，不再按另一目标裁剪；6 s 段 = 158 帧 / 6.583 s。
   引擎原始产物落 `raw/`，截帧落 `shots/shot_00N.mp4`；默认 `megapixels=0.5`、SelfLift
   `{enabled:true,stage1Steps:5,scale:2.0}`，可改可关。截帧用 `mvmedia.trim_shot(..., audio_segment=None)`
-  （保留内嵌音轨），合成用 `concat_shots(..., keep_audio=True)`。
+  （保留内嵌音轨），合成用 `concat_shots(..., keep_audio=True)`。**重跑同名输出**：tela 不覆盖已存在的
+  `-o`，会写 `shot_00N_00001`（递增）；任务产物收集取最新自增文件为 `artifacts[0]`，MV / 导演台随之
+  使用新 raw。`POST …/shots/{index}/regenerate` 只重做该段（其余 `succeeded` 段保留，绕过
+  `DIRECTOR_RENDER_LOCKED`），完成后重新合成；段号从 1 开始。
 - 机检：`POST …/validate` 落阻断子集（`D_LINT_FIELDS` / `_TIMESTAMP` / `_DURATION` / `_ENGLISH` / `_LABEL` /
   `_ASPECT` / `_DENSITY` / `_WORDS` / `_DIALOGUE` / `_FREEZE` / `_ROOT` / `_SLOT`）；完整 H1–H42 由
   `forest-laoli-h3/scripts/h3_lint.py` 负责，P2 接入（设置里指定脚本路径，`run_capture --json`）。

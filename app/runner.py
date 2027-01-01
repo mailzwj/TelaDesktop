@@ -1115,14 +1115,24 @@ class JobRunner:
     ) -> list[dict[str, Any]]:
         """Only pick files the job could plausibly have produced."""
         output_path = str(job.get("outputPath") or "").strip()
+        exact: Path | None = Path(output_path) if output_path else None
+        auto_siblings: list[tuple[int, Path]] = []
         candidates: list[Path] = list(extra or [])
-        if output_path:
-            exact = Path(output_path)
+        if exact is not None:
             if exact.is_file():
                 candidates.append(exact)
-            else:
-                parent = exact.parent
-                if parent.is_dir():
+            parent = exact.parent
+            if parent.is_dir():
+                # tela never overwrites an existing ``-o`` target: it picks
+                # ``<stem>_00001<suffix>``, then ``_00002`` and so on. Without
+                # this scan a re-run collected zero fresh artifacts and the
+                # consumer (MV / director) fell back to the *previous* raw file.
+                auto_siblings = _auto_increment_siblings(exact)
+                candidates.extend(path for _number, path in auto_siblings)
+                if not exact.is_file() and not auto_siblings:
+                    # The declared name was never produced at all (not even an
+                    # auto-increment): keep the old recency fallback so odd
+                    # engine naming still surfaces its artifact.
                     candidates.extend(_recent_files(parent))
         if not candidates:
             directory = self._output_dir_provider()
@@ -1131,7 +1141,7 @@ class JobRunner:
 
         started = _parse_iso(job.get("startedAt")) or _parse_iso(job.get("createdAt")) or 0.0
         seen: set[str] = set()
-        artifacts: list[dict[str, Any]] = []
+        entries: list[tuple[float, dict[str, Any]]] = []
         for path in candidates:
             try:
                 resolved = str(path.resolve())
@@ -1160,15 +1170,77 @@ class JobRunner:
                 kind = "audio"
             else:
                 kind = "image"
-            artifacts.append(
-                {
-                    "path": resolved,
-                    "sizeBytes": stat.st_size,
-                    "kind": kind,
-                }
+            entries.append(
+                (
+                    stat.st_mtime,
+                    {
+                        "path": resolved,
+                        "sizeBytes": stat.st_size,
+                        "kind": kind,
+                    },
+                )
             )
-        artifacts.sort(key=lambda item: item["sizeBytes"], reverse=True)
-        return artifacts[:8]
+
+        # Within the requested output's naming family exactly one file was
+        # produced by this run.  If the engine incremented, the old exact path
+        # (and any earlier increments that happen to sit inside the mtime
+        # tolerance) must not outrank the newest sibling as the primary artifact:
+        # ``artifacts[0]`` is what queue reveal, the library and the MV /
+        # director services treat as the job's product.
+        primary = ""
+        if exact is not None:
+            family: set[str] = set()
+            exact_resolved = ""
+            try:
+                exact_resolved = str(exact.resolve())
+            except OSError:
+                pass
+            if exact_resolved:
+                family.add(exact_resolved)
+            ranked: list[tuple[float, int, str]] = []
+            if exact_resolved in seen:
+                stamp = next(
+                    (item[0] for item in entries if item[1]["path"] == exact_resolved), 0.0
+                )
+                ranked.append((stamp, 0, exact_resolved))
+            for number, path in auto_siblings:
+                try:
+                    resolved = str(path.resolve())
+                except OSError:
+                    continue
+                family.add(resolved)
+                if resolved not in seen:
+                    continue
+                stamp = next(
+                    (item[0] for item in entries if item[1]["path"] == resolved), 0.0
+                )
+                ranked.append((stamp, number, resolved))
+            if ranked:
+                # tela writes the first free number in the sequence, so the
+                # newest stamp wins; on a same-second tie the higher increment
+                # is the one this run created.
+                primary = max(ranked, key=lambda item: (item[0], item[1]))[2]
+            if primary:
+                entries = [
+                    item
+                    for item in entries
+                    if item[1]["path"] not in family or item[1]["path"] == primary
+                ]
+
+        entries.sort(key=lambda item: item[1]["sizeBytes"], reverse=True)
+        artifacts = [artifact for _mtime, artifact in entries][:8]
+        if primary:
+            # ``artifacts[0]`` is the job's primary product (queue reveal, the
+            # library and the MV / director services all read it), so pin the
+            # file this run actually wrote in front of older siblings and make
+            # sure it survives the eight-item cap.
+            artifacts = [item for item in artifacts if item["path"] != primary][:7]
+            match = next(
+                (item for item in entries if item[1]["path"] == primary), None
+            )
+            if match is not None:
+                artifacts.insert(0, match[1])
+        return artifacts
 
 
 def _recent_files(directory: Path, limit: int = 40) -> list[Path]:
@@ -1178,6 +1250,33 @@ def _recent_files(directory: Path, limit: int = 40) -> list[Path]:
         return []
     entries.sort(key=lambda item: item.stat().st_mtime if item.exists() else 0.0, reverse=True)
     return entries[:limit]
+
+
+def _auto_increment_siblings(target: Path) -> list[tuple[int, Path]]:
+    """Files tela would pick instead of an already-taken ``-o`` target.
+
+    tela never overwrites: with ``shot_001.mp4`` present it writes
+    ``shot_001_00001.mp4``, then ``shot_001_00002.mp4`` and so on.  Only the
+    exact ``<stem>_<digits><suffix>`` family (same directory, same suffix) is
+    matched, so an unrelated ``shot_001_extra.mp4`` is never treated as this
+    job's product.
+    """
+    parent = target.parent
+    pattern = re.compile(rf"^{re.escape(target.stem)}_(\d+)$")
+    found: list[tuple[int, Path]] = []
+    try:
+        entries = list(parent.iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.is_file() or entry.suffix.lower() != target.suffix.lower():
+            continue
+        match = pattern.match(entry.stem)
+        if not match:
+            continue
+        found.append((int(match.group(1)), entry))
+    found.sort(key=lambda item: item[0])
+    return found
 
 
 def _parse_iso(value: Any) -> float | None:

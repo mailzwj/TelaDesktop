@@ -45,6 +45,23 @@ FAKE_ENGINE = textwrap.dedent(
         mode = "stages"
     elif "--shots-codepage" in args:
         mode = "shots_codepage"
+    elif "--collide" in args:
+        # Mirror tela >= 0.5.x: an existing ``-o`` target is never overwritten;
+        # the engine picks ``<stem>_00001<suffix>`` (then 00002, ...).
+        if out_path:
+            target = Path(out_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                number = 1
+                while True:
+                    candidate = target.with_name(f"{target.stem}_{number:05d}{target.suffix}")
+                    if not candidate.exists():
+                        target = candidate
+                        break
+                    number += 1
+            target.write_bytes(b"fake-new-mp4")
+        print("render complete", flush=True)
+        sys.exit(0)
 
     if mode == "oom":
         print("loading checkpoint", flush=True)
@@ -400,6 +417,55 @@ def test_success_path(tmp_path: Path, fake_engine: Path) -> None:
     _wait_event(events, "job.finished")
     log = store.tail_log_text(job["id"], lines=50)
     assert "render complete" in log
+
+
+def test_existing_output_makes_engine_auto_increment_and_collects_the_new_file(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    """tela never overwrites a taken ``-o``; it writes ``<stem>_00001``.
+
+    Re-running a shot therefore produces a new file beside the old one.  The
+    artifact list must name that new file as the primary product, otherwise the
+    MV / director services pick the stale raw clip and the UI keeps showing the
+    previous render (and a re-merge changes nothing).
+    """
+    runner, store, _events, out_dir = _runner(tmp_path, fake_engine)
+    old = out_dir / "out.mp4"
+    old.write_bytes(b"old-clip")
+
+    job = runner.submit(
+        _spec(tmp_path), title="rerun", extra_args=["--collide", "--name", "out.mp4"]
+    )
+    done = _wait(store, job["id"])
+    assert done["status"] == "succeeded", done
+    new = out_dir / "out_00001.mp4"
+    assert new.is_file()
+    paths = [item["path"] for item in done["artifacts"]]
+    assert paths[0] == str(new)
+    assert str(old) not in paths
+    assert new.stat().st_size > old.stat().st_size
+
+
+def test_prior_auto_increment_sibling_is_not_reported_as_the_new_output(
+    tmp_path: Path, fake_engine: Path
+) -> None:
+    """A second rerun writes ``_00002``; ``_00001`` belongs to the last run."""
+    runner, store, _events, out_dir = _runner(tmp_path, fake_engine)
+    (out_dir / "out.mp4").write_bytes(b"v1")
+    first = runner.submit(
+        _spec(tmp_path), title="run1", extra_args=["--collide", "--name", "out.mp4"]
+    )
+    first_done = _wait(store, first["id"])
+    assert first_done["artifacts"][0]["path"].endswith("out_00001.mp4")
+
+    second = runner.submit(
+        _spec(tmp_path), title="run2", extra_args=["--collide", "--name", "out.mp4"]
+    )
+    second_done = _wait(store, second["id"])
+    assert second_done["status"] == "succeeded", second_done
+    paths = [item["path"] for item in second_done["artifacts"]]
+    assert paths[0].endswith("out_00002.mp4"), paths
+    assert not any(path.endswith("out_00001.mp4") for path in paths), paths
 
 
 def test_progress_is_reported(tmp_path: Path, fake_engine: Path) -> None:

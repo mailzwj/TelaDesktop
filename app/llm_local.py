@@ -10,9 +10,10 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from . import netutil, paths
 from .config import SettingsStore
@@ -26,6 +27,9 @@ log = logging.getLogger(__name__)
 
 _QUANT_RE = re.compile(r"(IQ\d[^.]*|Q\d[^.]*|BF16|FP16|F16|F32)", re.I)
 _SPLIT_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.I)
+# Some reasoning templates can emit their own control tokens as literal content
+# when they loop; that is not a usable answer even though the string is non-empty.
+_CONTROL_TOKEN_RE = re.compile(r"<\|[^|>]*\|>")
 
 
 @dataclass
@@ -158,6 +162,8 @@ class LlamaServer:
         self._log_file: Any = None
         self._started_at: float | None = None
         self._last_used: float | None = None
+        self._active_requests = 0
+        self._thinking_off_fallback = False
         self._error: dict[str, str] | None = None
         self._watchdog: threading.Thread | None = None
         self._start_watchdog = start_watchdog
@@ -239,6 +245,7 @@ class LlamaServer:
                 return self.status()
             self._state = "starting"
             self._error = None
+            self._thinking_off_fallback = False
         self._publish("starting")
         thread = threading.Thread(target=self._start_worker, name="llama-server-start", daemon=True)
         thread.start()
@@ -264,6 +271,19 @@ class LlamaServer:
                     )
             self._sleep(0.25)
         raise LlmError("LLM_LOAD_TIMEOUT", "本地模型加载超时", "")
+
+    @contextmanager
+    def _activity(self) -> Iterator[None]:
+        """Mark a llama-server request as active so the idle watchdog spares it."""
+        with self._lock:
+            self._active_requests += 1
+            self._last_used = self._clock()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._active_requests = max(0, self._active_requests - 1)
+                self._last_used = self._clock()
 
     def stop(self, *, reason: str = "") -> dict[str, Any]:
         with self._lock:
@@ -361,18 +381,45 @@ class LlamaServer:
         # prefix and return nothing at all (finish_reason=length with empty
         # content *and* reasoning); the same prompt with ``cache_prompt: false``
         # recovers immediately, so add one cache-free attempt for that pattern.
-        attempts: list[tuple[bool, bool]] = []
-        if thinking:
-            attempts.append((True, False))
-        attempts.append((False, False))
+        # Some reasoning templates (notably Inkling) loop forever emitting only
+        # control tokens while thinking is off, even with the cache disabled; a
+        # bounded positive thinking budget recovers immediately, so fall back to
+        # that before surfacing the error.  Otherwise a single outline request can
+        # burn several 16k-token attempts and end with WinError 10054.
+        attempts: list[dict[str, Any]] = []
+        fallback_budget = max(256, min(1024, max_tokens // 8))
+        with self._lock:
+            thinking_off_unsafe = bool(
+                model
+                and "inkling" in f"{model.name} {model.family}".lower()
+            )
+            prefer_thinking_budget = (
+                self._thinking_off_fallback or thinking_off_unsafe
+            ) and not thinking
+        if prefer_thinking_budget:
+            # The model already proved that thinking-off loops on this server,
+            # or is a known template that does so.  Start subsequent stages with
+            # the bounded thinking budget so script, assets, shots and compile
+            # do not each pay another 16k-token spin.
+            attempts.append({"thinking": True, "cache_off": False, "budget": fallback_budget})
+        else:
+            if thinking:
+                attempts.append({"thinking": True, "cache_off": False, "budget": reasoning_budget})
+            attempts.append({"thinking": False, "cache_off": False, "budget": reasoning_budget})
         empty_retry_added = False
+        cache_retry_added = False
+        thinking_fallback_added = bool(thinking or prefer_thinking_budget)
         index = 0
         while index < len(attempts):
-            attempt_thinking, no_prompt_cache = attempts[index]
+            attempt = attempts[index]
             index += 1
+            attempt_thinking = bool(attempt["thinking"])
+            no_prompt_cache = bool(attempt["cache_off"])
+            attempt_budget = attempt.get("budget")
             if cancel is not None and cancel.is_set():
                 raise LlmError("LLM_CANCELLED", "已取消生成")
             request_body = dict(body)
+            request_body.pop("reasoning_budget_tokens", None)
             if no_prompt_cache:
                 request_body["cache_prompt"] = False
             request_body["chat_template_kwargs"] = {"enable_thinking": attempt_thinking}
@@ -383,12 +430,28 @@ class LlamaServer:
                 # thinking budget, so keep the budget at 0 instead of dropping it.
                 request_body["reasoning_effort"] = "none"
                 request_body["reasoning_budget_tokens"] = 0
+            elif attempt_budget is not None:
+                request_body["reasoning_budget_tokens"] = max(0, int(attempt_budget))
             # Always stream when a cancel token exists: a non-streaming HTTP
             # response is only delivered after the whole generation finishes,
             # so a user clicking "终止生成" during shots/compile would otherwise
             # wait for the full answer before the request notices the flag.
             if on_delta is not None or cancel is not None:
-                data = self._post_chat_stream(port, token, request_body, timeout, cancel, on_delta)
+                stream_cb = on_delta
+                if on_delta is not None and attempt_thinking and not thinking:
+                    # The user asked for "thinking off"; this attempt only uses a
+                    # bounded thinking budget as an internal recovery.  Do not
+                    # surface its reasoning as if the model had ignored the
+                    # setting, otherwise every fallback stage shows a false
+                    # "model still returned reasoning" warning.
+                    def _delta_without_reasoning(delta, _callback=on_delta):
+                        if str(delta.get("kind") or "content") == "reasoning":
+                            return
+                        _callback(delta)
+
+                    stream_cb = _delta_without_reasoning
+
+                data = self._post_chat_stream(port, token, request_body, timeout, cancel, stream_cb)
             else:
                 data = self._post_chat(port, token, request_body, timeout, cancel)
             try:
@@ -406,6 +469,16 @@ class LlamaServer:
                     reasoning = str(reasoning)
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 raise LlmError("LLM_BAD_RESPONSE", "本地模型返回格式异常", str(exc)) from exc
+            control_only = False
+            if (
+                isinstance(content, str)
+                and content.strip()
+                and not _CONTROL_TOKEN_RE.sub("", content).strip()
+            ):
+                # A control-token-only loop is not a usable answer even when a
+                # non-streaming server exposes the raw special tokens.
+                content = ""
+                control_only = True
             if isinstance(content, str) and content.strip():
                 self._last_used = self._clock()
                 return ChatResult(
@@ -423,22 +496,38 @@ class LlamaServer:
                 f"reasoning_chars={len(reasoning)}, "
                 f"content_chars={len(content) if isinstance(content, str) else 0}, "
                 f"retried_with_thinking_off={'yes' if thinking and not attempt_thinking else 'no'}, "
-                f"retried_without_prompt_cache={'yes' if no_prompt_cache else 'no'}, "
+                f"retried_without_prompt_cache={'yes' if (prompt_cache is False or no_prompt_cache) else 'no'}, "
                 f"retried_after_empty_limit={'yes' if empty_retry_added else 'no'}"
             )
-            if finish_reason == "length" and not empty_retry_added:
-                # The model sometimes spins to the token limit without emitting a
-                # single visible token (no content, no reasoning); one fresh
-                # attempt usually produces a normal answer.  Also drop the prefix
-                # cache when it was in use, since a reused prefix is what most
-                # often triggers the spin.
-                empty_retry_added = True
-                log.warning(
-                    "local model produced only empty tokens at the limit; retrying once (%s)",
-                    detail,
-                )
-                attempts.append((False, True))
-                continue
+            if finish_reason == "length" or control_only or not attempt_thinking:
+                if prompt_cache is not False and not cache_retry_added:
+                    # Drop the prefix cache first when it was in use; a reused
+                    # prefix is one known trigger for the spin.
+                    cache_retry_added = True
+                    empty_retry_added = True
+                    attempts.append({"thinking": False, "cache_off": True, "budget": 0})
+                    log.warning(
+                        "local model produced only empty tokens at the limit; retrying without prompt cache (%s)",
+                        detail,
+                    )
+                    continue
+                if not attempt_thinking and not thinking_fallback_added:
+                    # Thinking-off is the broken mode for some templates.  A
+                    # small positive budget breaks the control-token loop without
+                    # letting the model spend the whole 16k completion budget.
+                    thinking_fallback_added = True
+                    empty_retry_added = True
+                    with self._lock:
+                        self._thinking_off_fallback = True
+                    attempts.append(
+                        {"thinking": True, "cache_off": False, "budget": fallback_budget}
+                    )
+                    log.warning(
+                        "local model produced only empty tokens with thinking off; "
+                        "retrying with a bounded thinking budget (%s)",
+                        detail,
+                    )
+                    continue
             if index < len(attempts):
                 log.warning(
                     "local model returned empty content; trying the next request variant (%s)",
@@ -456,34 +545,35 @@ class LlamaServer:
         timeout: float,
         cancel: Any | None,
     ) -> dict[str, Any]:
-        try:
-            # ``local_http_client`` forces ``trust_env=False``: llama-server
-            # binds loopback, and a system/global proxy must never sit between
-            # us and it (the health probe would get 502 and report "未就绪").
-            with netutil.local_http_client(timeout=timeout) as client:
-                with client.stream(
-                    "POST",
-                    f"http://127.0.0.1:{port}/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {token}"},
-                    json=body,
-                ) as response:
-                    if response.status_code == 401:
-                        raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
-                    if response.status_code != 200:
-                        raise LlmError(
-                            "LLM_BAD_RESPONSE",
-                            f"本地模型返回 HTTP {response.status_code}",
-                            (response.text or "")[:400],
-                        )
-                    chunks: list[bytes] = []
-                    for chunk in response.iter_bytes():
-                        if cancel is not None and cancel.is_set():
-                            raise LlmError("LLM_CANCELLED", "已取消生成")
-                        chunks.append(chunk)
-        except LlmError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
+        with self._activity():
+            try:
+                # ``local_http_client`` forces ``trust_env=False``: llama-server
+                # binds loopback, and a system/global proxy must never sit between
+                # us and it (the health probe would get 502 and report "未就绪").
+                with netutil.local_http_client(timeout=timeout) as client:
+                    with client.stream(
+                        "POST",
+                        f"http://127.0.0.1:{port}/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {token}"},
+                        json=body,
+                    ) as response:
+                        if response.status_code == 401:
+                            raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
+                        if response.status_code != 200:
+                            raise LlmError(
+                                "LLM_BAD_RESPONSE",
+                                f"本地模型返回 HTTP {response.status_code}",
+                                (response.text or "")[:400],
+                            )
+                        chunks: list[bytes] = []
+                        for chunk in response.iter_bytes():
+                            if cancel is not None and cancel.is_set():
+                                raise LlmError("LLM_CANCELLED", "已取消生成")
+                            chunks.append(chunk)
+            except LlmError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
         try:
             data = json.loads(b"".join(chunks).decode("utf-8", "replace"))
         except (TypeError, ValueError) as exc:
@@ -505,27 +595,28 @@ class LlamaServer:
         # Ask llama-server for a final usage chunk; without it streamed responses
         # carry no prompt/completion token counts and errors report 0/0.
         request_body = {**body, "stream": True, "stream_options": {"include_usage": True}}
-        try:
-            with netutil.local_http_client(timeout=timeout) as client:
-                with client.stream(
-                    "POST",
-                    f"http://127.0.0.1:{port}/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {token}"},
-                    json=request_body,
-                ) as response:
-                    if response.status_code == 401:
-                        raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
-                    if response.status_code != 200:
-                        raise LlmError(
-                            "LLM_BAD_RESPONSE",
-                            f"本地模型返回 HTTP {response.status_code}",
-                            (response.text or "")[:400],
-                        )
-                    parsed = read_chat_stream(response.iter_lines(), on_delta=on_delta, cancel=cancel)
-        except LlmError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
+        with self._activity():
+            try:
+                with netutil.local_http_client(timeout=timeout) as client:
+                    with client.stream(
+                        "POST",
+                        f"http://127.0.0.1:{port}/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {token}"},
+                        json=request_body,
+                    ) as response:
+                        if response.status_code == 401:
+                            raise LlmError("LLM_AUTH_FAILED", "本地 llama-server 拒绝了请求")
+                        if response.status_code != 200:
+                            raise LlmError(
+                                "LLM_BAD_RESPONSE",
+                                f"本地模型返回 HTTP {response.status_code}",
+                                (response.text or "")[:400],
+                            )
+                        parsed = read_chat_stream(response.iter_lines(), on_delta=on_delta, cancel=cancel)
+            except LlmError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise LlmError("LLM_OFFLINE", "无法连接本地 llama-server", str(exc)) from exc
         return {
             "model": parsed.get("model") or "tela-prompt",
             "choices": [
@@ -695,6 +786,7 @@ class LlamaServer:
                 process = self._process
                 last = self._last_used or self._started_at or 0
                 state = self._state
+                active = self._active_requests
             if process is None or state != "ready":
                 return
             if process.poll() is not None:
@@ -703,6 +795,11 @@ class LlamaServer:
                     self._error = {"code": "LLM_START_FAILED", "message": "llama-server 已退出", "detail": ""}
                 self._publish("failed")
                 return
+            if active > 0:
+                # A long generation (or the empty-at-limit retry chain) must not
+                # be killed as "idle" while its HTTP request is still in flight;
+                # that produced WinError 10054 in the middle of a stage call.
+                continue
             if self._clock() - last >= idle_s:
                 self.stop(reason="idle")
                 return

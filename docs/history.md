@@ -16,6 +16,37 @@
 
 ---
 
+## 0.21.1 同版本重打包 · 本地 Inkling「关闭思考」各阶段空转修复（2027-01-01）
+
+> 用户反馈：安装版 `D:\UserApps\TelaDesktop` 导演台用本地模型生成大纲多次失败，界面报「无法连接本地 llama-server（WinError 10054 远程主机强迫关闭了一个现有的连接。）」，阶段进度显示已到第 2 次生成。
+>
+> **证据**：`logs/app-2027-01-01.log` 中四次 `/v1/chat/completions` 均返回 200，但出现 `local model produced only empty tokens at the limit`；`llama-server-9768.log` 显示每次 `prompt_tokens=6898`、`completion_tokens=16384`、`finish_reason=length`，随后 22:04:12 被 `llama-server stopped (idle)` 停掉，正在进行的第 4 次请求因此收到 10054。用本机 `llama-b13171` + `Inkling-2-Mini-UD-Q4_K_XL.gguf` 复现：关闭思考（`enable_thinking=false`、预算 0）时，模型会反复输出 `<|message_model|><|content_thinking|><|end_message|>` 直到 `max_tokens`；流式 SSE 只有 `role` 和 usage，`content` / `reasoning_content` 均为空，非流式则能看到这些控制 token。同一提示关闭思考约一半概率空转（2048 token 下 2/4），开启思考 + 512/1024 预算 5/5 正常。
+>
+> **根因**：① Inkling 模板在关闭思考时进入控制 token 空转；② `LlamaServer.chat()` 在 `prompt_cache=False`（导演阶段已显式关闭）时仍会追加一次“关闭缓存”重试，实际发出完全相同的请求；③ 外层阶段重试保持关闭思考与 16384 预算，重复同一失败路径；④ 空闲看门狗只在成功返回内容时刷新 `_last_used`，长请求/多次空转超过 `idleMinutes`（10 分钟）时把仍在处理请求的 llama-server 停掉，产生 10054。
+>
+> **修复**：
+> - `LlamaServer.chat()`：关闭思考遇到空答（长度上限、纯控制 token 或任意空内容）时，自动改用带小预算的思考模式重试一次（预算 `max(256, min(1024, max_tokens // 8))`）；缓存已经被调用方关闭时不再重复发同一个关闭缓存请求；首次空转回退后设置 `_thinking_off_fallback`，同一 llama-server 的后续调用直接走带预算的思考模式，避免剧本/资产/分镜/提示词阶段各自再空转 16k；错误 detail 继续保留 `finish_reason` / token 用量 / 重试标记。
+> - `LlamaServer` 新增 `_active_requests` 与 `_activity()` 上下文：请求开始/结束刷新 `_last_used`，空闲看门狗发现请求进行中时跳过 idle 停止，不再在长请求中触发 `WinError 10054`。
+> - 测试：`tests/test_llm_local.py` 新增关闭思考+缓存已关的思考回退、纯控制 token 输出重试、思考关闭时任意空内容回退、空闲看门狗活跃请求保护、首次回退后记住供后续调用使用、已知 Inkling 启动即用思考预算、内部思考推理 delta 不发送给前端 7 条回归；全量 `pytest` **1752 passed / 1 failed**（既有 `forest-laoli-h3/SKILL.md` CRLF 哈希环境问题）；真实模型 3/3 次恢复并产出可解析大纲（其中 2 次走过空转回退）。逐环节检查：大纲/剧本/资产/分镜走 `_run_director_json`，提示词编译走 `_run_director_compile`，五者都经 `_director_stage_chat → _chat → LlamaServer.chat` 且传 `prompt_cache=False`，因此回退/记忆修复覆盖全部阶段；安装版日志 22:40:33 显示剧本阶段同样触发回退并在 22:40:48 完成，资产抽取 00:07:33 完成并抽出 6 个资产。
+> - 文档：`docs/usage.md`、`AGENTS.md` 同步；版本保持 `0.21.1`，重新构建安装包；最终安装包 `dist\TelaDesktop-Setup-0.21.1.exe` 24,482,541 B，SHA256 `C529D2D29D8E0B86AD126DF562DD68A246D146DDE2663E6DEBAEB1A5FEADDA64`（`F:\TelaStudio-发布` 同哈希）。
+
+---
+
+## 0.21.1 同版本重打包 · MV / 导演台重跑仍使用旧输出修复（2027-01-01）
+
+> 用户反馈：MV 制作与导演台渲染「重新生成」后，新生成的视频文件被重命名，但界面展示和最终合成仍使用上一版输出，重新合成没有任何变化。
+>
+> **排查**：`tela render -o <path>` 在目标文件已存在时**不会覆盖**，而是按 `ok.mp4` → `ok_00001.mp4` → `ok_00002.mp4` 自动递增命名（真实 `tela 0.6.1` 复现：已有 `out.png` 时写 `out_00001.png`，删掉 `_00001` 后再跑直接写 `_00002`，缺号不回填）。`app/runner.py` 的 `_collect_artifacts()` 只检查 `outputPath` 本身，不识别 `_0000N` 家族；同时旧文件因 mtime 早于本次 `startedAt` 被时间容差过滤掉，新自增文件又不是候选 → 任务 `artifacts=[]`。`mvservice._job_artifact()` / `directorservice._job_artifact()` 在产物为空时回退到 `job.outputPath`（旧 raw），于是截帧仍裁上一版 raw、界面仍显示上一版、重新合成自然无变化。真实故障项目 `F:\Workspace\tela-output\director\dr-20261228-221015-007-001` 的 `raw/shot_001_00001.mp4` 等文件与 `jobs/20261231-*` 的空 `artifacts` 完全吻合。
+>
+> **修复**：
+> - `app/runner.py` 新增 `_auto_increment_siblings()`：收集同目录、同后缀的 `<stem>_<数字>` 文件；`_collect_artifacts()` 把该家族纳入候选，按 `(mtime, 序号)` 选出本次实际写出的最新文件，把它固定在 `artifacts[0]`，并从旧同名 / 旧自增文件中只保留这一个（其余仍可在产物列表，但不作为主产物）；`exact` 不存在且没有自增兄弟时才退回旧的“目录最近文件”兜底。
+> - `app/directorservice.py`：`start_render(..., allow_done=False)` 新增单段重跑旁路；`regenerate_shot()` 传 `allow_done=True`，不再被「已有分镜生成完成」渲染锁拦截，其他段保持 `succeeded`，只重做目标段后重新合成。`web/src/pages/Director.tsx` 的「重跑首段」改为传真实首段 `index`（原来固定传 `0`，段号从 1 起会报 `DIRECTOR_SHOT_NOT_FOUND`）。
+> - 前端防缓存：`web/src/lib/api.ts` 的 `mediaUrl(path, version?)` 支持附加 `&v=`；MV 单镜视频用 `finishedAt`、MV / 导演台成片用 `updatedAt`，重跑后同一路径的视频元素会重新取流，不再停留在缓存里的旧画面。
+>
+> **测试**：`tests/test_runner.py` 新增 `--collide` 假引擎模式与两条回归（已存在 `-o` 时写 `_00001` 并被收为 `artifacts[0]`；第二次重跑写 `_00002`，不复用 `_00001`）；`tests/test_directorservice.py` 新增多段项目渲染后单段重跑的回归（只提交 1 个新渲染并重新合成）。全量 `pytest` **1745 passed / 1 failed**（失败项仍为既有环境问题的 `forest-laoli-h3/SKILL.md` CRLF 哈希检查）；`tsc --noEmit` 0 error。真实 `tela 0.6.1` 复现输出自增行为；用真实故障 job 快照调用修复后的 `_collect_artifacts()` 返回 `raw/shot_001_00001.mp4` 作为首项。文档：`docs/usage.md`、`AGENTS.md` 同步。修复后按用户要求把版本保持为 `0.21.1`（`app/__init__.py` / `web/package.json` / `build.ps1` / `installer/installer.nsi` 一致），重新执行 `build.ps1 -Version 0.21.1`（完整流水线通过）；新安装包 `dist\TelaDesktop-Setup-0.21.1.exe` 24,476,397 B，SHA256 `0005504888AC8A9A1225420ED36AC10DE2AEF1CC7F7CEF5176EA5FA3D8252D19`（旧构建 `5C35AA2E…` 已被替换）。
+
+---
+
 ## 0.21.1 导演台修复发布构建（2027-01-01）
 
 > 把本轮两项导演台修复打包成正式补丁版本：**画风基底贯穿资产与视频**、**SelfLift 两段式显示口径**（详见下方两条 0.21.0 同版本修复记录）。版本号四处同步为 `0.21.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION` / `APP_VERSION4`），用字节级替换保住 `build.ps1` / `installer.nsi` 的 UTF-8 BOM。

@@ -1297,7 +1297,7 @@ export function MvPage({
                       disablePictureInPicture
                       onContextMenu={(event) => event.preventDefault()}
                       preload="metadata"
-                      src={api.mediaUrl(project.final.path)}
+                      src={api.mediaUrl(project.final.path, project.updatedAt)}
                       style={{ width: "100%", maxHeight: 360, background: "#000", borderRadius: 8 }}
                     />
                     <p className="muted" style={{ margin: "8px 0 0", fontSize: 12 }}>
@@ -1578,7 +1578,7 @@ function ShotCard({
           disablePictureInPicture
           onContextMenu={(event) => event.preventDefault()}
           preload="metadata"
-          src={api.mediaUrl(shot.videoPath)}
+          src={api.mediaUrl(shot.videoPath, shot.finishedAt || shot.startedAt)}
           style={{ width: "100%", maxHeight: 300, background: "#000", borderRadius: 8 }}
         />
       )}

@@ -1449,7 +1449,14 @@ export function DirectorPage({
                 <Button icon={<Square size={14} />} disabled={!running} onClick={() => call(() => api.directorStop(projectId))}>
                   停止
                 </Button>
-                <Button icon={<RefreshCw size={14} />} onClick={() => call(() => api.directorRegenerate(projectId, 0))}>
+                <Button
+                  icon={<RefreshCw size={14} />}
+                  disabled={running || renderShots.length === 0}
+                  onClick={() => {
+                    const first = [...renderShots].sort((a, b) => a.index - b.index)[0];
+                    if (first) call(() => api.directorRegenerate(projectId, first.index));
+                  }}
+                >
                   重跑首段
                 </Button>
                 <Button onClick={() => call(() => api.directorMerge(projectId))}>重新合成</Button>
@@ -1515,7 +1522,7 @@ export function DirectorPage({
                   disablePictureInPicture
                   onContextMenu={(event) => event.preventDefault()}
                   preload="metadata"
-                  src={api.mediaUrl(project.final.path)}
+                  src={api.mediaUrl(project.final.path, project.updatedAt)}
                 />
                 <ul className="artifact-list">
                   <li className="artifact-row">
