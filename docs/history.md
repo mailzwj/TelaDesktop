@@ -28,7 +28,7 @@
 > - `LlamaServer.chat()`：关闭思考遇到空答（长度上限、纯控制 token 或任意空内容）时，自动改用带小预算的思考模式重试一次（预算 `max(256, min(1024, max_tokens // 8))`）；缓存已经被调用方关闭时不再重复发同一个关闭缓存请求；首次空转回退后设置 `_thinking_off_fallback`，同一 llama-server 的后续调用直接走带预算的思考模式，避免剧本/资产/分镜/提示词阶段各自再空转 16k；错误 detail 继续保留 `finish_reason` / token 用量 / 重试标记。
 > - `LlamaServer` 新增 `_active_requests` 与 `_activity()` 上下文：请求开始/结束刷新 `_last_used`，空闲看门狗发现请求进行中时跳过 idle 停止，不再在长请求中触发 `WinError 10054`。
 > - 测试：`tests/test_llm_local.py` 新增关闭思考+缓存已关的思考回退、纯控制 token 输出重试、思考关闭时任意空内容回退、空闲看门狗活跃请求保护、首次回退后记住供后续调用使用、已知 Inkling 启动即用思考预算、内部思考推理 delta 不发送给前端 7 条回归；全量 `pytest` **1752 passed / 1 failed**（既有 `forest-laoli-h3/SKILL.md` CRLF 哈希环境问题）；真实模型 3/3 次恢复并产出可解析大纲（其中 2 次走过空转回退）。逐环节检查：大纲/剧本/资产/分镜走 `_run_director_json`，提示词编译走 `_run_director_compile`，五者都经 `_director_stage_chat → _chat → LlamaServer.chat` 且传 `prompt_cache=False`，因此回退/记忆修复覆盖全部阶段；安装版日志 22:40:33 显示剧本阶段同样触发回退并在 22:40:48 完成，资产抽取 00:07:33 完成并抽出 6 个资产。
-> - 文档：`docs/usage.md`、`AGENTS.md` 同步；版本保持 `0.21.1`，重新构建安装包；最终安装包 `dist\TelaDesktop-Setup-0.21.1.exe` 24,482,541 B，SHA256 `C529D2D29D8E0B86AD126DF562DD68A246D146DDE2663E6DEBAEB1A5FEADDA64`（`F:\TelaStudio-发布` 同哈希）。
+> - 文档：`docs/usage.md`、`AGENTS.md` 同步；版本保持 `0.21.1`，重新构建安装包；最终安装包 `dist\TelaDesktop-Setup-0.21.1.exe` 24,482,541 B，SHA256 `C529D2D29D8E0B86AD126DF562DD68A246D146DDE2663E6DEBAEB1A5FEADDA64`（`F:\TelaStudio-发布` 同哈希）；已发布 GitHub Release `v0.21.1`：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.21.1>。
 
 ---
 

@@ -57,3 +57,5 @@
 | `dist\TelaDesktop-Setup-0.21.1.exe` | 24,482,541 B | `C529D2D29D8E0B86AD126DF562DD68A246D146DDE2663E6DEBAEB1A5FEADDA64` |
 
 安装包同步到 `F:\TelaStudio-发布\TelaDesktop-Setup-0.21.1.exe`（SHA256 相同）；版本 `0.21.1`，未内置 tela 引擎。
+
+**已发布 GitHub Release `v0.21.1`**：<https://github.com/mailzwj/TelaDesktop/releases/tag/v0.21.1>
