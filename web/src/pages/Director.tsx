@@ -42,6 +42,7 @@ import {
   usePageMeta,
 } from "../components/ui";
 import { useDirectorStream } from "../stores/director";
+import { selfLiftStageAt, selfLiftStageLabel, selfLiftStagePlan } from "../lib/spec";
 import { OutlineView } from "../components/director/OutlineView";
 import { ScriptView } from "../components/director/ScriptView";
 import { ModelReadDialog } from "../components/models/ModelReadDialog";
@@ -331,6 +332,17 @@ export function DirectorPage({
   const stages = project.stages || {};
   const renderFixed = renderProfile?.fixed;
   const selfLift = project.render.selfLift;
+  const renderSelfLift = selfLiftStagePlan({
+    sampling: { steps: project.render.steps },
+    latentUpscale: {
+      enabled: selfLift.enabled,
+      stage1Steps: selfLift.stage1Steps,
+      scale: selfLift.scale,
+      targetWidth: 0,
+      targetHeight: 0,
+    },
+    output: { aspect: project.g0.aspect, megapixels: project.render.megapixels },
+  });
   const renderReadItems = [
     { label: "主模型", value: selectedRenderCheckpoint?.name || "默认主模型" },
     {
@@ -341,7 +353,9 @@ export function DirectorPage({
     { label: "步数", value: String(project.render.steps || renderFixed?.steps || 8) },
     {
       label: "SelfLift",
-      value: `${selfLift.enabled ? "启用" : "关闭"} · ${renderFixed?.stage1Steps ?? 5}+${renderFixed?.stage2Steps ?? 3} · ${selfLift.scale}×（默认 ${renderFixed?.scale ?? 2}×）`,
+      value: renderSelfLift
+        ? `启用 · ${renderSelfLift.stage1Steps}+${renderSelfLift.stage2Steps} · ${renderSelfLift.scale}× · 首段 ${renderSelfLift.base.width}×${renderSelfLift.base.height} ${renderSelfLift.stage1Steps} 步 → 目标 ${renderSelfLift.target.width}×${renderSelfLift.target.height} ${renderSelfLift.stage2Steps} 步`
+        : `${selfLift.enabled ? "启用" : "关闭"} · ${renderFixed?.stage1Steps ?? 5}+${renderFixed?.stage2Steps ?? 3} · ${selfLift.scale}×（默认 ${renderFixed?.scale ?? 2}×）`,
     },
     { label: "DiT 精度", value: project.render.quantDit || renderFixed?.quantDit || "int8" },
     {
@@ -397,8 +411,23 @@ export function DirectorPage({
   }
   const activeProgress =
     activePct !== null && activeRenderShot
-      ? `第 ${activeRenderShot.index} 段 ${renderJob?.progress?.phase || "生成中"} ${activePct}%`
+      ? `第 ${activeRenderShot.index} 段 ${renderJob?.progress?.phase || "生成中"} ${activePct}%${
+          typeof renderJob?.progress?.step === "number" && typeof renderJob?.progress?.total === "number"
+            ? ` · 第 ${renderJob.progress.step} / ${renderJob.progress.total} 步`
+            : ""
+        }`
       : "";
+  const activeSelfLift = selfLiftStagePlan(renderJob?.spec);
+  const activeSelfLiftStage = activeSelfLift
+    ? selfLiftStageAt(activeSelfLift, renderJob?.progress?.step)
+    : null;
+  const activeSelfLiftPhase = activeSelfLift
+    ? activeSelfLiftStage === 1
+      ? `首段 ${selfLiftStageLabel(activeSelfLift, 1)}`
+      : activeSelfLiftStage === 2
+        ? `目标段 ${selfLiftStageLabel(activeSelfLift, 2)}`
+        : ""
+    : "";
   const canStage = (name: StageKey) => stages[name] !== "running" && !running;
   const thinkingLevel: DirectorThinkingLevel = project.llm?.thinking ?? "off";
   const saveThinking = (value: DirectorThinkingLevel) => {
@@ -1450,6 +1479,15 @@ export function DirectorPage({
                 value={overallPct}
                 tone={renderStatus === "failed" ? "danger" : allShotsDone ? "success" : "accent"}
               />
+              {activeSelfLift && (
+                <p className="muted small">
+                  SelfLift 两段式：首段 {activeSelfLift.base.width}×{activeSelfLift.base.height} ×{" "}
+                  {activeSelfLift.stage1Steps} 步（低分辨率）→ 目标 {activeSelfLift.target.width}×
+                  {activeSelfLift.target.height} × {activeSelfLift.stage2Steps} 步（高分辨率）
+                  {activeSelfLiftPhase ? `；当前 ${activeSelfLiftPhase}` : ""}
+                  。摘要里的 MP 是最终尺寸。
+                </p>
+              )}
               {renderShots.length > 0 && (
                 <div className="render-shot-list">
                   {renderShots.map((shot) => (
@@ -1580,6 +1618,17 @@ function RenderSettings({
   );
   const model = selectedRenderModel(project, profile);
   const checkpoints = profile?.checkpoints ?? [];
+  const plan = selfLiftStagePlan({
+    sampling: { steps: project.render.steps },
+    latentUpscale: {
+      enabled: project.render.selfLift.enabled,
+      stage1Steps: project.render.selfLift.stage1Steps,
+      scale: project.render.selfLift.scale,
+      targetWidth: 0,
+      targetHeight: 0,
+    },
+    output: { aspect: project.g0.aspect, megapixels: project.render.megapixels },
+  });
   return (
     <div className="render-settings-main">
       <label className="render-inline-field render-model-field">
@@ -1622,11 +1671,11 @@ function RenderSettings({
         label="SelfLift ×2"
       />
       <span className="muted small">
-        {dims
-          ? project.render.selfLift.enabled
-            ? `${dims.width2x}×${dims.height2x}`
-            : `${dims.width}×${dims.height}`
-          : ""}
+        {plan
+          ? `首段 ${plan.base.width}×${plan.base.height} × ${plan.stage1Steps} 步 → 目标 ${plan.target.width}×${plan.target.height} × ${plan.stage2Steps} 步`
+          : dims
+            ? `${dims.width}×${dims.height}`
+            : ""}
       </span>
     </div>
   );

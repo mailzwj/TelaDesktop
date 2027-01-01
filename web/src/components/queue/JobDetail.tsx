@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { useBootstrap } from "../../lib/queries";
 import { Badge, Button, KeyValue, Progress } from "../ui";
 import { dateTime } from "../../lib/format";
+import { selfLiftStageAt, selfLiftStageLabel, selfLiftStagePlan } from "../../lib/spec";
 import { STATUS_LABEL, STATUS_TONE, formatDuration, statusIcon } from "./JobList";
 import { ArtifactList, CommandBlock, ErrorCard, LogPanel } from "./LogPanel";
 import type { JobLogLine } from "../../lib/types";
@@ -232,9 +233,11 @@ function PreviewCard({ job }: { job: Job }) {
   // the frame from it instead of assuming 16:9, so a vertical clip is shown
   // whole instead of sitting in a wide letterbox.
   const aspect = preview.width > 0 && preview.height > 0 ? preview.width / preview.height : 16 / 9;
+  const selfLift = selfLiftStagePlan(job.spec);
+  const selfLiftStage = selfLift ? selfLiftStageAt(selfLift, preview.step) : null;
   const step =
     typeof preview.step === "number" && typeof preview.total === "number"
-      ? `第 ${preview.step} / ${preview.total} 步`
+      ? `第 ${preview.step} / ${preview.total} 步${selfLiftStage ? `（${selfLiftStage === 1 ? "首段" : "目标段"}）` : ""}`
       : "采样预览";
   const size =
     preview.width && preview.height ? `${preview.width}×${preview.height}` : "等待首帧";
@@ -310,6 +313,8 @@ export function JobDetail({
   // that may still carry the phase the engine was in when it exited.
   const succeeded = job.status === "succeeded";
   const pct = succeeded ? 100 : progress?.pct;
+  const selfLiftPlan = selfLiftStagePlan(job.spec);
+  const selfLiftStage = selfLiftPlan ? selfLiftStageAt(selfLiftPlan, progress?.step) : null;
   return (
     <div className="job-detail">
       <header className="job-detail-head">
@@ -354,6 +359,15 @@ export function JobDetail({
                   ? `第 ${progress.step} / ${progress.total} 步`
                   : "已解析到百分比"}
           </p>
+          {selfLiftPlan && (
+            <p className="muted small">
+              SelfLift 两段式：首段 {selfLiftPlan.base.width}×{selfLiftPlan.base.height} ×{" "}
+              {selfLiftPlan.stage1Steps} 步（低分辨率）→ 目标 {selfLiftPlan.target.width}×
+              {selfLiftPlan.target.height} × {selfLiftPlan.stage2Steps} 步（高分辨率）
+              {selfLiftStage ? `；当前 ${selfLiftStage === 1 ? "首段" : "目标段"} ${selfLiftStageLabel(selfLiftPlan, selfLiftStage)}` : ""}
+              。引擎摘要与日志里的 MP 是最终输出尺寸。
+            </p>
+          )}
         </div>
       )}
 

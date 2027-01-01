@@ -1081,14 +1081,23 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 导演台规则：
 
 - G0 六锁：`mode=Ref2VA`、`modelTier=H3`（4–15 s）、`aspect ∈ {9:16,16:9}`（禁 `auto`）、
-  `durationTier ∈ {4,5,8,12,15}`、`styleBase` 必填、`seam ∈ {hard-cut,tail-anchor,empty-transition}`。
+  `durationTier ∈ {4,5,8,12,15}`、`styleBase ∈ {BASE_LIVE,BASE_ANIME,BASE_2D,BASE_INK}`（必填）、
+  `seam ∈ {hard-cut,tail-anchor,empty-transition}`。
+- 画风基底：`app.director.STYLE_BASE_PROFILES` 把 `styleBase` 映射为固定英文风格句。资产抽取阶段把它
+  写进每个图槽 `prompt` 开头；`build_asset_spec` / `build_shot_spec` 在实际提交前再次幂等注入（同时移除
+  旧风格句），所以旧资产 / 手改提示词也不会带着冲突风格渲染。`assets[].image.styleBase` 记录资产图
+  生成时的基底，`shots[].prompt.styleBase` 记录编译时的基底；`confirm assets`、`confirm compile` 与
+  `start_render` 发现与当前 `g0.styleBase` 不一致时分别返回 `DIRECTOR_ASSET_STYLE_STALE` /
+  `DIRECTOR_PROMPT_STYLE_STALE`（没有 `styleBase` 记录的旧资产图也会被要求重出）。
 - 资产：`role ∈ {character,scene,prop,frame}`；`slot` 连续 `1..9`，超出降级 `textOnly`；
   `id`（`a1`…）是分镜引用键；角色必需 `seed`；默认画幅 character `4:3@2.0`、scene `g0.aspect@2.0`、
   prop `1:1@1.0`、frame `g0.aspect@2.0`。
 - 分镜：`durationS ∈ [4,15]`，`cuts[].at` 递增且 `< durationS`，首镜 `at=0`；`subjectIds` / `dialogue[].speaker`
   引用资产 `id`；`anchorIds` 只允许 `frame` 资产且 ≤2 张；分镜阶段不写 `<Picture N>`。
-- 编译：复用 `prompt_h3.build_messages(..., extra_system=DIRECTOR_CONTRACT)`，强制 `output_language="en"`；
-  `labels` 按槽位 1..N；`textOnly` 资产的 `definition` 作为文字档写入 brief。
+- 编译：复用 `prompt_h3.build_messages(..., extra_system=DIRECTOR_CONTRACT + VISUAL STYLE LOCK)`，
+  强制 `output_language="en"`；brief 同时带 `style_base` / `visual_style_lock`；保存时把同一风格句幂等
+  注入 `detailed_description` 开头并记录 `prompt.styleBase`。`labels` 按槽位 1..N；`textOnly` 资产的
+  `definition` 作为文字档写入 brief。
 - 角色音色参考：角色资产可带 `voice: {path, name}`（5–10 s 干净干声）。`shot_voice_assets()` 按
   分镜 `subjectIds` + 台词 `speaker` 找出参与的已绑定角色，按资产 `slot` 顺序最多取 3 个；**编译与渲染
   使用同一组**，所以 `<Audio N>` 与角色一一对应（N 与 `labels` 中的 Audio 顺序一致）。编译时该音频

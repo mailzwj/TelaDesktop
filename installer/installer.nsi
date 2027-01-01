@@ -1,7 +1,7 @@
 ﻿; Tela Desktop —— NSIS 安装脚本
 ;
 ; 用法（由 build.ps1 调用）：
-;   makensis /DAPP_VERSION=0.21.0 /DAPP_VERSION4=0.21.0.0 installer.nsi
+;   makensis /DAPP_VERSION=0.21.1 /DAPP_VERSION4=0.21.1.0 installer.nsi
 ;
 ; 说明：
 ;   - 新安装默认装到 %LOCALAPPDATA%\TelaDesktop；APP_ID 仍为 TelaStudio（注册表/升级身份），
@@ -24,10 +24,10 @@ RequestExecutionLevel user
 
 ; ---------- 版本回退（直接调用 makensis 时） ----------
 !ifndef APP_VERSION
-  !define APP_VERSION "0.21.0"
+  !define APP_VERSION "0.21.1"
 !endif
 !ifndef APP_VERSION4
-  !define APP_VERSION4 "0.21.0.0"
+  !define APP_VERSION4 "0.21.1.0"
 !endif
 
 ; ---------- 基本信息 ----------

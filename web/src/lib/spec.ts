@@ -544,6 +544,92 @@ function deletePath(target: Record<string, unknown>, path: string): void {
 
 export const DRAFT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
+/**
+ * Two-stage SelfLift plan derived from a prepared spec.
+ *
+ * Mirrors `app.command.format_latent_upscaler` + `effective_output_size`: stage 1
+ * samples at `output.width/height` for `stage1Steps`, the 3D latent is then
+ * upscaled to the target size and stage 2 spends the remaining steps there.
+ * The engine's final summary ("at 1.93 MP") and the HUD's per-segment counters
+ * only describe the target stage, so the UI needs this plan to show both halves.
+ * Returns null when SelfLift is off or the split is unusable.
+ */
+export interface SelfLiftStagePlan {
+  stage1Steps: number;
+  stage2Steps: number;
+  totalSteps: number;
+  scale: number;
+  /** Size sampled during stage 1 (the pre-upscale render size). */
+  base: { width: number; height: number };
+  /** Size sampled during stage 2 and the finished file's resolution. */
+  target: { width: number; height: number };
+}
+
+/** The subset of a spec the SelfLift plan needs; also satisfied by a raw render block. */
+export interface SelfLiftStageInput {
+  sampling?: { steps?: number };
+  latentUpscale?: {
+    enabled?: boolean;
+    stage1Steps?: number;
+    scale?: number;
+    targetWidth?: number;
+    targetHeight?: number;
+  };
+  output?: { width?: number; height?: number; aspect?: string; megapixels?: number };
+}
+
+export function selfLiftStagePlan(spec: SelfLiftStageInput | null | undefined): SelfLiftStagePlan | null {
+  const latent = spec?.latentUpscale;
+  if (!spec || !latent?.enabled) return null;
+  const totalSteps = Number(spec.sampling?.steps ?? 0);
+  const stage1Steps = Number(latent.stage1Steps ?? 0);
+  if (!Number.isFinite(totalSteps) || !Number.isFinite(stage1Steps)) return null;
+  if (totalSteps <= 1 || stage1Steps <= 0 || stage1Steps >= totalSteps) return null;
+  const output = spec.output;
+  let base: { width: number; height: number } | null = null;
+  if (output?.width && output?.height) {
+    base = { width: output.width, height: output.height };
+  } else if (output?.aspect && output?.megapixels) {
+    base = dimensionsFor(output.aspect, output.megapixels);
+  }
+  if (!base || base.width <= 0 || base.height <= 0) return null;
+  const rawScale = Number(latent.scale);
+  const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 2;
+  const explicitWidth = Number(latent.targetWidth ?? 0);
+  const explicitHeight = Number(latent.targetHeight ?? 0);
+  const target =
+    explicitWidth > 0 && explicitHeight > 0
+      ? { width: explicitWidth, height: explicitHeight }
+      : { width: nearest32(base.width * scale), height: nearest32(base.height * scale) };
+  return {
+    stage1Steps,
+    stage2Steps: totalSteps - stage1Steps,
+    totalSteps,
+    scale,
+    base,
+    target,
+  };
+}
+
+/** Which half of the plan a normalized (global) sampling step belongs to. */
+export function selfLiftStageAt(
+  plan: SelfLiftStagePlan | null,
+  globalStep: number | null | undefined,
+): 1 | 2 | null {
+  if (!plan || typeof globalStep !== "number" || !Number.isFinite(globalStep)) return null;
+  return globalStep <= plan.stage1Steps ? 1 : 2;
+}
+
+/** Render one half of the plan: `544×928 · 5 步`. */
+export function selfLiftStageLabel(
+  plan: SelfLiftStagePlan,
+  stage: 1 | 2,
+): string {
+  const size = stage === 1 ? plan.base : plan.target;
+  const steps = stage === 1 ? plan.stage1Steps : plan.stage2Steps;
+  return `${size.width}×${size.height} · ${steps} 步`;
+}
+
 /** Normalize a possibly-partial SelfLift block when toggling the switch. */
 export function withSelfLift(
   spec: Spec,

@@ -16,7 +16,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import director_lint, director_prompt, directorspec, mvmedia
-from .director import DirectorError, DirectorStore, normalize_asset_voice, normalize_render, shot_voice_assets
+from .director import (
+    DirectorError,
+    DirectorStore,
+    apply_style_to_video_prompt,
+    normalize_asset_voice,
+    normalize_render,
+    prompt_has_style_base,
+    shot_voice_assets,
+    style_base_label,
+)
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +107,42 @@ class DirectorService:
         if str((project.get("stages") or {}).get("g0") or "") != "confirmed":
             raise DirectorError("请先确认 G0 锁卡", "DIRECTOR_G0_REQUIRED")
 
+    def _require_asset_style(self, project: dict[str, Any]) -> None:
+        """Reject confirming/rendering asset images made for another style base."""
+        style = str((project.get("g0") or {}).get("styleBase") or "")
+        if not style:
+            return
+        for item in (project.get("assets") or {}).get("items") or []:
+            if not isinstance(item, dict) or not item.get("slot") or item.get("textOnly"):
+                continue
+            image = item.get("image") if isinstance(item.get("image"), dict) else {}
+            if not str(image.get("path") or "").strip():
+                continue
+            if str(image.get("styleBase") or "") != style:
+                raise DirectorError(
+                    f"资产「{item.get('name') or item.get('id')}」的画风基底与当前锁定的"
+                    f"「{style_base_label(style)}」不一致，请重新生成资产图",
+                    "DIRECTOR_ASSET_STYLE_STALE",
+                )
+
+    def _require_prompt_style(self, project: dict[str, Any]) -> None:
+        """Reject confirming/rendering prompts compiled for another style base."""
+        style = str((project.get("g0") or {}).get("styleBase") or "")
+        if not style:
+            return
+        for shot in project.get("shots") or []:
+            if not isinstance(shot, dict):
+                continue
+            text = str((shot.get("prompt") or {}).get("text") or "").strip()
+            if not text:
+                continue
+            if not prompt_has_style_base(text, style):
+                raise DirectorError(
+                    f"第 {shot.get('index')} 段提示词的画风基底不是当前锁定的"
+                    f"「{style_base_label(style)}」，请重新生成提示词",
+                    "DIRECTOR_PROMPT_STYLE_STALE",
+                )
+
     def confirm_stage(self, project_id: str, name: str) -> dict[str, Any]:
         if name not in GATE_STAGES:
             raise DirectorError(f"未知阶段：{name}", "DIRECTOR_STAGE_INVALID")
@@ -119,6 +164,7 @@ class DirectorService:
             if defects:
                 raise DirectorError("资产清单有问题：" + defects[0]["message"], "DIRECTOR_ASSETS_INVALID")
             project["assets"] = normalized
+            self._require_asset_style(project)
         elif name == "shots":
             if not project.get("shots"):
                 raise DirectorError("还没有分镜段", "DIRECTOR_SHOTS_EMPTY")
@@ -126,6 +172,7 @@ class DirectorService:
             if not any(i.get("slot") for i in _assets):
                 raise DirectorError("还没有任何图槽", "DIRECTOR_ASSETS_EMPTY")
         elif name == "compile":
+            self._require_prompt_style(project)
             result = director_lint.lint_project(project)
             if result["fails"]:
                 raise DirectorError(result["fails"][0]["message"], "DIRECTOR_LINT_FAILED")
@@ -241,13 +288,16 @@ class DirectorService:
             elif stage == "compile":
                 shot_index = int(body.get("shotIndex") or 0)
                 prompt = result["data"]["prompt"]
+                style = str((project.get("g0") or {}).get("styleBase") or "")
+                text = apply_style_to_video_prompt(prompt.get("text") or "", style)
                 for shot in project.get("shots") or []:
                     if isinstance(shot, dict) and int(shot.get("index") or 0) == shot_index:
                         shot["prompt"] = {
-                            "text": prompt.get("text") or "",
+                            "text": text,
+                            "styleBase": style,
                             "defects": prompt.get("defects") or [],
                             "warnings": result.get("warnings") or prompt.get("warnings") or [],
-                            "charCount": prompt.get("charCount") or len(prompt.get("text") or ""),
+                            "charCount": len(text),
                             "stale": False,
                         }
                         break
@@ -467,6 +517,7 @@ class DirectorService:
         raw_dir = self.store.media_dir(project_id, "raw", "assets")
         out_dir = self.store.output_media_dir(project_id, "assets", role)
         name = f"{slot:02d}_{role}"
+        style = str((project.get("g0") or {}).get("styleBase") or "")
         asset["status"] = "rendering"
         asset["error"] = ""
         self._patch_asset(project_id, asset_id, asset)
@@ -515,6 +566,7 @@ class DirectorService:
                 raise DirectorError("找不到资产超分产物", "DIRECTOR_ASSET_FAILED")
             asset["image"]["path"] = str(final_path)
             asset["image"]["width"], asset["image"]["height"] = _image_size(final_path)
+            asset["image"]["styleBase"] = style
             asset["status"] = "rendered"
             self._patch_asset(project_id, asset_id, asset)
             return "succeeded", ""
@@ -579,6 +631,8 @@ class DirectorService:
                     raise DirectorError(f"第 {shot.get('index')} 段提示词为空", "DIRECTOR_SHOT_PROMPT_EMPTY")
                 if (shot.get("prompt") or {}).get("stale"):
                     raise DirectorError(f"第 {shot.get('index')} 段提示词已过期，请重编", "DIRECTOR_PROMPT_STALE")
+            self._require_prompt_style(project)
+            self._require_asset_style(project)
             if any(str(s.get("status") or "") == "succeeded" for s in shots):
                 raise DirectorError("已有分镜生成完成，如需重跑请先重置渲染", "DIRECTOR_RENDER_LOCKED")
             for shot in shots:

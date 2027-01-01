@@ -13,7 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .director import DirectorError, asset_is_text_only, normalize_assets, shot_voice_assets
+from .director import (
+    DirectorError,
+    apply_style_to_asset_prompt,
+    asset_is_text_only,
+    normalize_assets,
+    shot_voice_assets,
+    style_base_label,
+    style_base_prompt,
+)
 from .prompt_h3 import labels_for, sanitize_asset_briefs
 
 STAGES = ("outline", "script", "assets", "shots", "compile")
@@ -72,6 +80,27 @@ def _project(payload: dict[str, Any]) -> dict[str, Any]:
     return project if isinstance(project, dict) else {}
 
 
+def _style_contract(project: dict[str, Any]) -> str:
+    """Binding style wording derived from the G0 style lock.
+
+    The raw ``BASE_*`` code is not a visual description; models (especially
+    small local ones) routinely ignore it and fall back to a photoreal look.
+    Give them the same English phrase the asset and video builders enforce.
+    """
+    style = str((project.get("g0") or {}).get("styleBase") or "")
+    clause = style_base_prompt(style)
+    if not clause:
+        return ""
+    label = style_base_label(style)
+    return (
+        f"VISUAL STYLE LOCK: {label} ({style}). The whole production must look like "
+        f"{clause}. Use this exact English style phrase at the start of every image "
+        "prompt and at the start of the video's detailed_description; keep every "
+        "character, scene, prop and shot in the same style. Do not drift to another "
+        "rendering style."
+    )
+
+
 def _system(stage: str, payload: dict[str, Any]) -> str:
     contract = {
         "outline": (
@@ -101,7 +130,12 @@ def _system(stage: str, payload: dict[str, Any]) -> str:
             "segments with cuts, dialogue and ambient/music layers."
         ),
     }.get(stage, "You are the H3 prompt compiler.")
-    return "\n\n".join(part for part in (_JSON_ONLY, contract, skill_text(stage, payload.get("settings"))) if part)
+    style = _style_contract(_project(payload)) if stage in {"assets", "shots", "compile"} else ""
+    return "\n\n".join(
+        part
+        for part in (_JSON_ONLY, contract, style, skill_text(stage, payload.get("settings")))
+        if part
+    )
 
 
 def build_stage_messages(stage: str, payload: dict[str, Any]) -> list[dict[str, str]]:
@@ -142,6 +176,11 @@ def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
         f"entry: {project.get('entry') or ''}",
         f"g0: {json.dumps(g0, ensure_ascii=False)}",
     ]
+    style_clause = style_base_prompt(g0.get("styleBase"))
+    if style_clause and stage in {"assets", "shots", "compile"}:
+        lines.append(
+            f"visual_style_lock: {style_base_label(g0.get('styleBase'))} — {style_clause}"
+        )
     if voice_lines:
         lines.append("character_voices (a character with a voice reference is set up for an <Audio N> label at compile):")
         lines.extend(voice_lines)
@@ -187,7 +226,9 @@ def _user_for_stage(stage: str, payload: dict[str, Any]) -> str:
             "lead character 3-view, core scene, other characters, props as one board. Overflow entries "
             "must use slot null and textOnly true (no prompt needed). character requires seed; "
             "definition is English visible traits only. At most 12 items total, no duplicate "
-            "names, and never repeat a prompt block or sentence; keep each prompt concise."
+            "names, and never repeat a prompt block or sentence; keep each prompt concise. "
+            "Every image prompt must start with the exact visual_style_lock phrase and stay "
+            "inside that locked style; all asset images must share it."
         )
     elif stage == "shots":
         lines.append("script: " + json.dumps(project.get("script"), ensure_ascii=False)[:20000])
@@ -430,6 +471,11 @@ def _normalize_assets_stage(raw: Any, project: dict[str, Any]) -> tuple[dict[str
     except DirectorError as exc:
         defects.append({"code": exc.code, "message": exc.message, "field": "items"})
         normalized = {"items": [], "budget": 9, "warnings": []}
+    style = str((project.get("g0") or {}).get("styleBase") or "")
+    if style:
+        for item in normalized.get("items") or []:
+            if isinstance(item, dict) and str(item.get("prompt") or "").strip():
+                item["prompt"] = apply_style_to_asset_prompt(item.get("prompt"), style)
     if defects:
         return normalized, defects
     return normalized, []
@@ -616,7 +662,8 @@ def format_compile_brief(project: dict[str, Any], shot: dict[str, Any]) -> str:
         f"SEGMENT {shot.get('index')} — {shot.get('title') or ''}",
         f"duration_s: {float(shot.get('durationS') or 0):.2f}",
         f"aspect: {g0.get('aspect') or ''}",
-        f"style_base: {g0.get('styleBase') or ''}",
+        f"style_base: {g0.get('styleBase') or ''} ({style_base_label(g0.get('styleBase'))})",
+        f"visual_style_lock: {style_base_prompt(g0.get('styleBase'))}",
         f"seam: {shot.get('seam') or g0.get('seam') or 'hard-cut'}",
         "space: " + json.dumps(space, ensure_ascii=False),
         "subjects: " + json.dumps([assets.get(str(s), {"id": s, "name": str(s)}) for s in (shot.get("subjectIds") or [])], ensure_ascii=False),
@@ -736,10 +783,12 @@ def compile_plan(payload: dict[str, Any], settings: dict[str, Any] | None = None
     seconds = float(shot.get("durationS") or 0)
     cuts = [cut for cut in (shot.get("cuts") or []) if isinstance(cut, dict)]
     shots = len(cuts) or 1
-    extra = DIRECTOR_CONTRACT
+    extra = "\n\n".join(
+        part for part in (DIRECTOR_CONTRACT, _style_contract(project)) if part
+    )
     more = skill_text("compile", settings)
     if more:
-        extra = DIRECTOR_CONTRACT + "\n\n" + more
+        extra = f"{extra}\n\n{more}" if extra else more
     messages = prompt_h3.build_messages(
         "Ref2VA",
         spec,

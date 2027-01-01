@@ -16,6 +16,47 @@
 
 ---
 
+## 0.21.1 导演台修复发布构建（2027-01-01）
+
+> 把本轮两项导演台修复打包成正式补丁版本：**画风基底贯穿资产与视频**、**SelfLift 两段式显示口径**（详见下方两条 0.21.0 同版本修复记录）。版本号四处同步为 `0.21.1`（`app/__init__.py`、`web/package.json`、`build.ps1` 默认值、`installer/installer.nsi` 的 `APP_VERSION` / `APP_VERSION4`），用字节级替换保住 `build.ps1` / `installer.nsi` 的 UTF-8 BOM。
+>
+> 验证：全量 `pytest` **1742 passed / 1 failed**（既有 `forest-laoli-h3/SKILL.md` CRLF 哈希检查，工作区该文件相对 HEAD 无改动）；`pnpm exec tsc --noEmit` 0 error；`build.ps1 -Version 0.21.1` 完整流水线通过（前端、PyInstaller、冒烟、NSIS）；冒烟健康检查通过，源模式复测 `/api/health` 为 `version 0.21.1`（RTX 5090 / 驱动 621.47、引擎 installable）。发布说明：`docs/release-0.21.1.md`。**未发布 GitHub Release**。
+>
+> 产物：`dist\TelaDesktop-Setup-0.21.1.exe` 24,469,791 B，FileVersion/ProductVersion `0.21.1`，SHA256 `5C35AA2E933A62F21EA97A005CFB01598E3CD671E6E065BB2DA361469201D1CB`；`F:\TelaStudio-发布\TelaDesktop-Setup-0.21.1.exe` 同哈希。前端 bundle `index-BfoCKLBu.js` 1,088.98 kB / `index-CKgbqY3h.css` 160.03 kB；安装包未内置引擎。
+
+---
+
+## 0.21.0 同版本修复 · 画风基底贯穿资产与视频（2027-01-01）
+
+> 用户反馈：生成的资产风格和最终输出视频风格，与 G0 锁定的画风基底不一致。
+>
+> **查到的断点**：`g0.styleBase` 在项目里只是 `BASE_LIVE / BASE_ANIME / BASE_2D / BASE_INK` 代码。它进入 LLM 阶段用户消息（`g0` JSON）和编译 brief（`style_base: BASE_ANIME`），但随包的 `forest-laoli-h3` 技能里只有四种基底的**机位规则**，没有对应的视觉风格描述；资产抽取阶段没有要求画风，Ideogram 收到的就是 LLM 自由写的 `prompt`，编译阶段也没有要求 `detailed_description` 带风格，最终视频提示词只靠模型自行猜。且资产图 / 编译提示词不记录生成时的基底，改 G0 后只标 `stale`，重新点「确认」仍可让旧产物继续渲染。
+>
+> **修复**：
+> - `app/director.py` 新增 `STYLE_BASE_PROFILES` 与 `style_base_prompt()` / `style_base_label()` / `prompt_has_style_base()` / `apply_style_to_asset_prompt()` / `apply_style_to_video_prompt()`：把四个代码映射为固定英文风格句；注入时先移除旧风格句再写当前句（改基底不会叠加冲突风格）。
+> - 资产：资产抽取的系统 / 用户消息带 `VISUAL STYLE LOCK` 与 `visual_style_lock` 句，每个图槽 `prompt` 开头写入；`build_asset_spec()` 在提交 Ideogram 前再次幂等注入；成功出图后记录 `assets[].image.styleBase`。
+> - 视频：分镜 / 编译的系统消息带同一风格锁，编译 brief 增加 `visual_style_lock`；`directorservice.generate_stage("compile")` 保存前把风格句注入 `detailed_description` 开头并记录 `prompt.styleBase`；`build_shot_spec()` 渲染前再幂等注入。
+> - 生命周期门：`confirm assets` 检查有图资产的 `image.styleBase`（无记录或不同即拦），`confirm compile` 检查每段提示词的风格句，`start_render` 同时检查两者；新增 `DIRECTOR_ASSET_STYLE_STALE` / `DIRECTOR_PROMPT_STYLE_STALE`。`server.py` 的资产 PATCH / 重新出图接口也走同一注入，避免手改提示词绕开锁。
+>
+> **测试**：`tests/test_directorspec.py`（资产 prompt 风格前缀、视频 `detailed_description` 注入、幂等与旧风格句替换）、`tests/test_director_prompt.py`（阶段消息 / 编译 brief 带风格句、资产解析写入风格）、`tests/test_directorservice.py`（出图记录 `image.styleBase`、编译保存 `prompt.styleBase`、确认资产 / 编译时的风格拦截）；同步调整两个使用旧提示词夹具的渲染用例。`pytest` **1742 passed / 1 failed**（失败项仍是既有环境问题：Windows 检出把 `forest-laoli-h3/SKILL.md` 转成 CRLF，`SOURCE.md` 记的是 LF 版；该文件相对 HEAD 无改动）。文档：`docs/usage.md` §导演台新增「画风基底贯穿」，`docs/api.md` §4.5 同步 `STYLE_BASE_PROFILES` / 两个新错误码 / 编译 brief 风格锁；`AGENTS.md` 导演台段落同步。
+
+---
+
+## 0.21.0 同版本修复 · SelfLift 两段式显示口径（2026-12-31）
+
+> 用户反馈：导演台渲染阶段「SelfLift 采样应该是首段 5 步低分辨率采样，后 3 步高分辨率采样，现在好像全程高分辨率采样」。
+>
+> **定位**：不是应用漏传参数。真机复现（tela 0.6.1、RTX 5090、`--latent-upscaler …:5+3:x2 --width 544 --height 928 --steps 8 --preview linear`）日志依次出现：
+> `step 1/5…5/5`（0.48 MP）→ `latent_upscaler src=544x928 dst=1088x1856 t=2 ms=1376.6` → `step 1/3…3/3`（1.93 MP），
+> `stages … upscale_ms=1376.6`。导演任务 `job.json` 的 argv 也确为 `--latent-upscaler minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors:5+3:x2 --width 544 --height 928 --steps 8`。
+> 观感来自显示口径：引擎摘要只写最终尺寸 `at 1.93 MP`，HUD 的分段计数被应用归一为全局 8 步，`--preview` 下引擎的 `latent_upscaler` info 行又被 HUD 输出过滤，`run.log` 里看不到分段证据。
+>
+> **修复（纯显示 / 信息层，不改 argv 与执行）**：`web/src/lib/spec.ts` 新增 `selfLiftStagePlan()` / `selfLiftStageAt()` / `selfLiftStageLabel()`（与 `app/command.py` 的 `effective_output_size` / `_snap32` 同口径推导首段与目标尺寸）；导演台渲染设置旁注、渲染进度区、任务详情进度卡均显示「首段 544×928 × 5 步（低分辨率）→ 目标 1088×1856 × 3 步（高分辨率）」，运行中标出当前段，并注明引擎摘要 / 日志里的 MP 是最终输出尺寸；采样预览卡步数旁标注「首段 / 目标段」。
+>
+> **测试**：`test_directorspec.py` 增加默认 `stage1Steps=5` / `scale=2.0`、`5+3` token、首段 544×928 与目标 1088×1856 断言，以及自定义 `6+2:x1.5` 的映射；`test_directorservice.py` 断言提交给引擎的 spec 带同样两段参数。`pytest` **1735 passed / 1 failed**（失败项 `test_forest_source_records_sha256_for_every_file` 是既有环境问题：Windows 检出把 `SKILL.md` 转成 CRLF，实际 26418 B / `C663…`，`SOURCE.md` 记的是 LF 版 26220 B / `C106…`；工作区该文件相对 HEAD 无改动）；`tsc --noEmit` 0 error；`pnpm build` 通过（1815 modules，bundle `index-BfoCKLBu.js` 1,088.98 kB / `index-CKgbqY3h.css` 160.03 kB）。文档：`docs/usage.md` §SelfLift 增加「界面里的两段式」「摘要里的 MP 是最终尺寸」；`AGENTS.md` 导演台段落同步。
+
+---
+
 ## 0.21.0 导演台（2026-12-28）
 
 > 新增「导演台」（`#/generate/director`，侧栏「视频生成 → 导演台」）：一句话创意 / 已有剧本两条链共用

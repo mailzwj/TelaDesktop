@@ -94,7 +94,15 @@ from .mv import MvError, MvStore
 from .mv_prompt import MvPromptError, lyrics_have_timeline, validate_shot_prompt
 from .mvservice import MvService
 from . import director_lint
-from .director import DirectorError, DirectorStore, normalize_assets, normalize_g0, normalize_llm, normalize_render
+from .director import (
+    DirectorError,
+    DirectorStore,
+    apply_style_to_asset_prompt,
+    normalize_assets,
+    normalize_g0,
+    normalize_llm,
+    normalize_render,
+)
 from .directorservice import DirectorService
 from .modelfiles import (
     ModelFileError,
@@ -3673,6 +3681,10 @@ def create_app(ctx: AppContext) -> FastAPI:
                     assets.get("items") or [],
                     aspect=str((project.get("g0") or {}).get("aspect") or "9:16"),
                 )
+                style = str((project.get("g0") or {}).get("styleBase") or "")
+                for item in project["assets"].get("items") or []:
+                    if isinstance(item, dict) and str(item.get("prompt") or "").strip():
+                        item["prompt"] = apply_style_to_asset_prompt(item.get("prompt"), style)
                 mark("assets")
             if "llm" in patch:
                 project["llm"] = normalize_llm(patch["llm"])
@@ -3726,7 +3738,9 @@ def create_app(ctx: AppContext) -> FastAPI:
                     if payload.seed is not None:
                         item["seed"] = payload.seed
                     if payload.prompt is not None and str(payload.prompt).strip():
-                        item["prompt"] = str(payload.prompt)
+                        item["prompt"] = apply_style_to_asset_prompt(
+                            payload.prompt, (project.get("g0") or {}).get("styleBase")
+                        )
                     item["status"] = "pending"
                     item["error"] = ""
                     break

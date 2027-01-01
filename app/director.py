@@ -73,6 +73,87 @@ _ASPECTS = ("9:16", "16:9")
 _DURATION_TIERS = (4, 5, 8, 12, 15)
 _SEAMS = ("hard-cut", "tail-anchor", "empty-transition")
 _STYLE_BASES = ("BASE_LIVE", "BASE_ANIME", "BASE_2D", "BASE_INK")
+
+# The G0 style lock is a code in the project document, but image and video models
+# only respond to visual language.  Keep one English descriptor per base here so
+# every asset prompt and every compiled video prompt carries the same wording.
+STYLE_BASE_PROFILES: dict[str, dict[str, str]] = {
+    "BASE_LIVE": {
+        "label": "真人 / 写实",
+        "prompt": "live-action cinema footage, photorealistic human faces and skin texture, real-world materials, natural lens optics",
+    },
+    "BASE_ANIME": {
+        "label": "3D / 半写实",
+        "prompt": "3D CG semi-realistic animation, stylized characters with sculpted forms, physically based shading, clean rendered surfaces",
+    },
+    "BASE_2D": {
+        "label": "手绘 2D",
+        "prompt": "2D hand-drawn animation, flat cel-shaded illustration, clean line art, painted backgrounds",
+    },
+    "BASE_INK": {
+        "label": "水墨",
+        "prompt": "Chinese ink-wash painting, expressive brush strokes, ink gradients on xuan paper, restrained ink-and-wash palette",
+    },
+}
+
+_STYLE_SECTION_RE = re.compile(r"(?im)^(detailed_description|integrated_multimodal_description)\s*:\s*")
+
+
+def style_base_label(value: Any) -> str:
+    return str(STYLE_BASE_PROFILES.get(str(value or ""), {}).get("label") or "")
+
+
+def style_base_prompt(value: Any) -> str:
+    """English visual-style sentence for a G0 style base code ("" when unknown)."""
+    return str(STYLE_BASE_PROFILES.get(str(value or ""), {}).get("prompt") or "")
+
+
+def prompt_has_style_base(text: Any, style_base: Any) -> bool:
+    clause = style_base_prompt(style_base)
+    return bool(clause) and clause.casefold() in str(text or "").casefold()
+
+
+def _strip_style_clauses(text: str) -> str:
+    """Remove any previously recorded style sentence before applying the lock."""
+    body = str(text or "")
+    for profile in STYLE_BASE_PROFILES.values():
+        clause = str(profile.get("prompt") or "")
+        if not clause:
+            continue
+        body = re.sub(
+            r"(?:The\s+visual\s+style\s+is\s+)?" + re.escape(clause) + r"\.?[ \t]*",
+            "",
+            body,
+            flags=re.IGNORECASE,
+        )
+    return body
+
+
+def apply_style_to_asset_prompt(text: Any, style_base: Any) -> str:
+    """Put the locked visual style first in an image prompt (idempotent)."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    clause = style_base_prompt(style_base)
+    if not clause:
+        return raw
+    body = _strip_style_clauses(raw).strip()
+    if not body:
+        return f"{clause}."
+    return f"{clause}. {body}"
+
+
+def apply_style_to_video_prompt(text: Any, style_base: Any) -> str:
+    """Put the locked visual style at the start of an H3 description section."""
+    original = str(text or "")
+    clause = style_base_prompt(style_base)
+    if not original.strip() or not clause:
+        return original
+    body = _strip_style_clauses(original)
+    match = _STYLE_SECTION_RE.search(body)
+    if not match:
+        return original
+    return body[: match.end()] + f"The visual style is {clause}. " + body[match.end() :]
 _ROLE_DEFAULTS = {
     "character": {"aspect": "4:3", "megapixels": 2.0},
     "scene": {"aspect": "9:16", "megapixels": 2.0},
@@ -286,7 +367,7 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
             "textOnly": explicit_text_only,
             "status": "text-only" if explicit_text_only else str(raw.get("status") or "pending"),
             "error": "",
-            "image": {"raw": "", "path": "", "width": 0, "height": 0, "scale": 2},
+            "image": {"raw": "", "path": "", "width": 0, "height": 0, "scale": 2, "styleBase": ""},
         }
         existing_image = raw.get("image") if isinstance(raw.get("image"), dict) else {}
         if existing_image:
@@ -297,6 +378,7 @@ def normalize_assets(items: Any, *, aspect: str = "9:16", start_index: int = 0) 
                     "width": int(existing_image.get("width") or 0),
                     "height": int(existing_image.get("height") or 0),
                     "scale": int(existing_image.get("scale") or 2),
+                    "styleBase": str(existing_image.get("styleBase") or ""),
                 }
             )
         if not explicit_text_only and slot < BUDGET_SLOTS:

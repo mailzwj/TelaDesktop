@@ -11,7 +11,12 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .director import DirectorError, shot_voice_assets
+from .director import (
+    DirectorError,
+    apply_style_to_asset_prompt,
+    apply_style_to_video_prompt,
+    shot_voice_assets,
+)
 from .minimal import build_minimal_spec
 from .models import engine_model_value, find_model
 from .spec import frames_for_duration, prepare_spec
@@ -45,6 +50,9 @@ def build_asset_spec(
     prompt = str(asset.get("prompt") or "").strip()
     if not prompt:
         raise DirectorError("资产出图提示词为空", "DIRECTOR_ASSET_PROMPT_EMPTY")
+    # The G0 style lock is visual, not just a camera rule: make sure the image
+    # model sees the same style wording that the video prompt will carry.
+    prompt = apply_style_to_asset_prompt(prompt, (project.get("g0") or {}).get("styleBase"))
     slot = int(asset.get("slot") or 0)
     role = str(asset.get("role") or "character")
     output = {
@@ -180,7 +188,8 @@ def build_shot_spec(
         if path:
             spec["refs"].append({"kind": "audio", "path": path, "name": str(voice.get("name") or "")})
     spec["audio"] = {"mode": "generate", "path": ""}
-    spec["prompt"] = {"text": prompt, "negative": "", "fileMode": True}
+    video_prompt = apply_style_to_video_prompt(prompt, g0.get("styleBase"))
+    spec["prompt"] = {"text": video_prompt, "negative": "", "fileMode": True}
     output = spec.setdefault("output", {})
     output.pop("durationS", None)
     output.pop("size", None)

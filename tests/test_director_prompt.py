@@ -6,6 +6,9 @@ from pathlib import Path
 import pytest
 
 from app import director_prompt
+from app.director import STYLE_BASE_PROFILES
+
+_STYLE_ANIME = STYLE_BASE_PROFILES["BASE_ANIME"]["prompt"]
 
 
 def _project() -> dict:
@@ -32,6 +35,43 @@ def test_stage_list_and_messages_are_strict_json_contracts() -> None:
     assert "JSON" in messages[0]["content"]
     assert messages[1]["role"] == "user"
     assert "凶宅" in messages[1]["content"]
+
+
+def test_asset_and_compile_messages_translate_the_style_base_code() -> None:
+    # BASE_ANIME alone is not a visual description; the stage prompt must carry
+    # the same English style wording that the image and video builders enforce.
+    assets = director_prompt.build_stage_messages("assets", {"project": _project()})
+    assert "VISUAL STYLE LOCK" in assets[0]["content"]
+    assert _STYLE_ANIME in assets[0]["content"]
+    assert _STYLE_ANIME in assets[1]["content"]
+    assert "Every image prompt must start with the exact visual_style_lock phrase" in assets[1]["content"]
+
+    shot = {
+        "index": 1,
+        "title": "摊牌",
+        "durationS": 8.0,
+        "subjectIds": ["a1"],
+        "cuts": [],
+    }
+    plan = director_prompt.compile_plan(
+        {"stage": "compile", "project": _project(), "shot": shot, "settings": {}}
+    )
+    assert "VISUAL STYLE LOCK" in plan["messages"][0]["content"]
+    assert _STYLE_ANIME in plan["messages"][0]["content"]
+    assert _STYLE_ANIME in plan["messages"][1]["content"]
+
+
+def test_style_base_change_replaces_the_previous_style_clause() -> None:
+    from app.director import apply_style_to_asset_prompt, apply_style_to_video_prompt
+
+    live = STYLE_BASE_PROFILES["BASE_LIVE"]["prompt"]
+    ink = STYLE_BASE_PROFILES["BASE_INK"]["prompt"]
+    asset = apply_style_to_asset_prompt(f"{live}. A dark hallway", "BASE_INK")
+    assert asset == f"{ink}. A dark hallway"
+    video = apply_style_to_video_prompt(
+        f"detailed_description:\nThe visual style is {live}. [Shot 1] He walks.", "BASE_INK"
+    )
+    assert video == f"detailed_description:\nThe visual style is {ink}. [Shot 1] He walks."
 
 
 def test_parse_stage_rejects_non_json_and_accepts_fenced_json() -> None:
@@ -101,6 +141,7 @@ def test_parse_assets_normalizes_slots_and_requires_character_seed() -> None:
     data, defects, _warnings = director_prompt.parse_stage("assets", content, {"project": _project()})
     assert [item["slot"] for item in data["items"]] == [1, 2]
     assert defects == []
+    assert data["items"][0]["prompt"] == f"{_STYLE_ANIME}. p"
 
     bad, bad_defects, _w = director_prompt.parse_stage(
         "assets",

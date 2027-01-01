@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.director import STYLE_BASE_PROFILES
 from app.directorspec import (
     build_asset_spec,
     build_asset_upscale_spec,
@@ -12,7 +13,7 @@ from app.directorspec import (
 
 def _project() -> dict:
     return {
-        "g0": {"aspect": "9:16"},
+        "g0": {"aspect": "9:16", "styleBase": "BASE_ANIME"},
         "render": {
             "checkpoint": "",
             "lora": "",
@@ -37,7 +38,11 @@ def test_build_asset_spec_is_pure_text_to_image() -> None:
     spec, _issues = build_asset_spec(_project(), asset, raw_dir="D:/raw/assets")
     assert spec["mode"] == "ideogram"
     assert spec["refs"] == []
-    assert spec["prompt"]["text"] == "Three panels"
+    # The G0 style lock is prefixed so Ideogram renders the asset in the same
+    # style as the video prompt, rather than falling back to a generic look.
+    style_prefix = STYLE_BASE_PROFILES["BASE_ANIME"]["prompt"] + ". "
+    assert spec["prompt"]["text"].startswith(style_prefix)
+    assert spec["prompt"]["text"].endswith("Three panels")
     assert spec["output"]["name"] == "01_character"
     assert spec["output"]["dir"] == "D:/raw/assets"
     assert spec["output"]["aspect"] == "4:3"
@@ -93,6 +98,43 @@ def test_build_asset_upscale_spec_points_at_previous_output() -> None:
     assert spec["upscale"]["colorFix"] == "off"
 
 
+def test_build_shot_spec_prefixes_the_detail_section_with_the_g0_style() -> None:
+    project = _project()
+    shot = {
+        "index": 1,
+        "title": "风格",
+        "durationS": 5.0,
+        "prompt": {
+            "text": "subject_definitions:\n<Subject 1> is ...\n\n"
+            "detailed_description:\n[Shot 1] He walks down the hall."
+        },
+    }
+    spec, _issues = build_shot_spec(
+        project, shot, refs=[{"path": "D:/a.png", "name": "a"}], out_dir="D:/out"
+    )
+    clause = STYLE_BASE_PROFILES["BASE_ANIME"]["prompt"]
+    text = spec["prompt"]["text"]
+    assert f"detailed_description:\nThe visual style is {clause}. [Shot 1]" in text
+    assert text.count(clause) == 1
+
+
+def test_build_shot_spec_does_not_double_the_style_prefix() -> None:
+    project = _project()
+    clause = STYLE_BASE_PROFILES["BASE_ANIME"]["prompt"]
+    shot = {
+        "index": 1,
+        "durationS": 5.0,
+        "prompt": {
+            "text": f"subject_definitions:\n<Subject 1> is ...\n\n"
+            f"detailed_description:\nThe visual style is {clause}. [Shot 1] He walks."
+        },
+    }
+    spec, _issues = build_shot_spec(
+        project, shot, refs=[{"path": "D:/a.png", "name": "a"}], out_dir="D:/out"
+    )
+    assert spec["prompt"]["text"].count(clause) == 1
+
+
 def test_build_shot_spec_keeps_slot_order_and_generates_audio() -> None:
     project = _project()
     shot = {
@@ -118,6 +160,14 @@ def test_build_shot_spec_keeps_slot_order_and_generates_audio() -> None:
     assert spec["output"]["frames"] == render_frames(8.0)
     assert spec["output"]["megapixels"] == 0.5
     assert spec["latentUpscale"]["enabled"] is True
+    # Stage 1 spends 5 of the 8 steps at 544x928; the remaining 3 run at 1088x1856.
+    assert spec["latentUpscale"]["stage1Steps"] == 5
+    assert spec["latentUpscale"]["scale"] == 2.0
+    assert (spec["output"]["width"], spec["output"]["height"]) == (544, 928)
+    from app.command import effective_output_size, format_latent_upscaler
+
+    assert format_latent_upscaler(spec).endswith(":5+3:x2")
+    assert effective_output_size(spec) == (1088, 1856)
 
 
 def test_director_frames_follow_the_actual_duration() -> None:
@@ -175,6 +225,21 @@ def test_build_shot_spec_can_disable_self_lift_and_change_megapixels() -> None:
     spec, _issues = build_shot_spec(project, shot, refs=[{"path": "D:/a.png", "name": "a"}], out_dir="D:/out")
     assert spec["latentUpscale"]["enabled"] is False
     assert spec["output"]["megapixels"] == 0.8
+
+
+def test_build_shot_spec_keeps_custom_self_lift_split() -> None:
+    project = _project()
+    project["render"].update({"selfLift": {"enabled": True, "stage1Steps": 6, "scale": 1.5}})
+    shot = {"index": 1, "durationS": 5.0, "prompt": {"text": "x"}}
+    spec, _issues = build_shot_spec(project, shot, refs=[{"path": "D:/a.png", "name": "a"}], out_dir="D:/out")
+    assert spec["latentUpscale"]["stage1Steps"] == 6
+    assert spec["latentUpscale"]["scale"] == 1.5
+    from app.command import effective_output_size, format_latent_upscaler
+
+    assert format_latent_upscaler(spec).endswith(":6+2:x1.5")
+    assert (spec["output"]["width"], spec["output"]["height"]) == (544, 928)
+    # 544x928 x1.5 = 816x1392, each snapped up to the next 32-multiple.
+    assert effective_output_size(spec) == (832, 1408)
 
 
 def test_build_shot_spec_requires_prompt() -> None:

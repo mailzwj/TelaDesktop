@@ -6,10 +6,12 @@ from pathlib import Path
 import pytest
 
 from app import directorservice, mvmedia
-from app.director import DirectorError, DirectorStore
+from app.director import STYLE_BASE_PROFILES, DirectorError, DirectorStore
 from app.directorservice import DirectorService
 from app.directorspec import render_frames
 from app.llm_common import LlmError
+
+_STYLE_ANIME = STYLE_BASE_PROFILES["BASE_ANIME"]["prompt"]
 
 
 class FakeJobs:
@@ -235,6 +237,9 @@ def test_assets_generate_runs_ideogram_then_upscale(tmp_path: Path, monkeypatch)
     item = settled["assets"]["items"][0]
     assert item["status"] == "rendered"
     assert item["image"]["path"].endswith("01_character.png")
+    # Ideogram and the video prompt share the G0 style wording.
+    assert runner.specs[0]["prompt"]["text"] == f"{_STYLE_ANIME}. Three panels"
+    assert item["image"]["styleBase"] == "BASE_ANIME"
 
 
 def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypatch) -> None:
@@ -243,6 +248,7 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
     project = _project(store)
     project["assets"]["items"][0]["status"] = "rendered"
     project["assets"]["items"][0]["image"]["path"] = str(tmp_path / "a.png")
+    project["assets"]["items"][0]["image"]["styleBase"] = "BASE_ANIME"
     (tmp_path / "a.png").write_bytes(b"png")
     project["stages"]["g0"] = "confirmed"
     project["stages"]["compile"] = "confirmed"
@@ -260,7 +266,9 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
             "music": "N/A",
             "seam": "hard-cut",
             "status": "pending",
-            "prompt": {"text": "subject_definitions:\n..."},
+            "prompt": {
+                "text": f"subject_definitions:\n...\n\ndetailed_description:\nThe visual style is {_STYLE_ANIME}. A man stands in a room."
+            },
             "attempts": 0,
             "jobId": "",
             "rawPath": "",
@@ -285,6 +293,12 @@ def test_render_shot_uses_generated_audio_and_slot_refs(tmp_path: Path, monkeypa
         "videoPath"
     ].endswith("shots/shot_001.mp4")
     assert render_specs[0]["output"]["frames"] == render_frames(8.0) == 192
+    # The render thread must hand the engine the two-stage split, not a
+    # full-length run at the target resolution.
+    assert render_specs[0]["latentUpscale"]["enabled"] is True
+    assert render_specs[0]["latentUpscale"]["stage1Steps"] == 5
+    assert render_specs[0]["latentUpscale"]["scale"] == 2.0
+    assert (render_specs[0]["output"]["width"], render_specs[0]["output"]["height"]) == (544, 928)
     assert settled["shots"][0]["generationFrames"] == render_frames(8.0)
     assert settled["shots"][0]["keepFrames"] == render_frames(8.0)
     assert settled["shots"][0]["status"] == "succeeded"
@@ -343,7 +357,9 @@ def test_render_rejects_a_missing_voice_reference(tmp_path: Path) -> None:
             "durationS": 8.0,
             "subjectIds": ["a1"],
             "cuts": [],
-            "prompt": {"text": "subject_definitions:\n..."},
+            "prompt": {
+                "text": f"subject_definitions:\n...\n\ndetailed_description:\nThe visual style is {_STYLE_ANIME}. A man stands in a room."
+            },
         }
     ]
     store.save(project)
@@ -447,6 +463,36 @@ def test_confirm_requires_validation_and_sets_stale(tmp_path: Path) -> None:
     assert done["stages"]["g0"] == "confirmed"
 
 
+def test_confirm_assets_rejects_an_image_made_for_another_style(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["assets"]["items"][0]["status"] = "rendered"
+    project["assets"]["items"][0]["image"].update(
+        {"path": str(tmp_path / "a.png"), "styleBase": "BASE_LIVE"}
+    )
+    store.save(project)
+    with pytest.raises(DirectorError) as caught:
+        service.confirm_stage(project["id"], "assets")
+    assert caught.value.code == "DIRECTOR_ASSET_STYLE_STALE"
+
+
+def test_confirm_compile_rejects_a_prompt_without_the_locked_style(tmp_path: Path) -> None:
+    store, service, _runner, _jobs = _service(tmp_path)
+    project = _project(store)
+    project["stages"]["g0"] = "confirmed"
+    project["shots"] = [
+        {
+            "index": 1,
+            "durationS": 8.0,
+            "prompt": {"text": "detailed_description:\n[Shot 1] A man stands in a room."},
+        }
+    ]
+    store.save(project)
+    with pytest.raises(DirectorError) as caught:
+        service.confirm_stage(project["id"], "compile")
+    assert caught.value.code == "DIRECTOR_PROMPT_STYLE_STALE"
+
+
 def test_skip_script_check_records_trail(tmp_path: Path) -> None:
     store, service, _runner, _jobs = _service(tmp_path)
     project = store.create(
@@ -497,6 +543,52 @@ def test_generate_stage_passes_the_stage_name_to_the_prompt_service(tmp_path: Pa
     assert prompts.payloads[0]["thinking"] == "high"
     assert result["stage"] == "script"
     assert result["project"]["scriptCheck"]["status"] == "done"
+
+
+def test_compile_stage_injects_the_locked_style_into_the_saved_prompt(tmp_path: Path) -> None:
+    class FakePrompts:
+        class _Settings:
+            def section(self, name: str) -> dict:
+                return {}
+
+        settings = _Settings()
+
+        def generate_director_stage(self, payload: dict, *, render_busy: bool = False) -> dict:
+            return {
+                "requestId": "dr-style",
+                "stage": "compile",
+                "data": {
+                    "prompt": {
+                        "text": "subject_definitions:\n<Subject 1> is ...\n\n"
+                        "detailed_description:\n[Shot 1] He walks down the hall.",
+                        "defects": [],
+                        "warnings": [],
+                    }
+                },
+                "defects": [],
+                "warnings": [],
+            }
+
+    store, service, _runner, _jobs = _service(tmp_path)
+    service.prompts = FakePrompts()
+    project = _project(store)
+    project["stages"]["g0"] = "confirmed"
+    project["shots"] = [
+        {
+            "index": 1,
+            "title": "段1",
+            "durationS": 8.0,
+            "subjectIds": ["a1"],
+            "cuts": [],
+            "prompt": {"text": ""},
+        }
+    ]
+    store.save(project)
+    result = service.generate_stage(project["id"], "compile", {"shotIndex": 1})
+    prompt = result["project"]["shots"][0]["prompt"]
+    assert prompt["styleBase"] == "BASE_ANIME"
+    assert f"detailed_description:\nThe visual style is {_STYLE_ANIME}. [Shot 1]" in prompt["text"]
+    assert prompt["charCount"] == len(prompt["text"])
 
 
 def test_cancelled_llm_stage_restores_previous_status(tmp_path: Path) -> None:
