@@ -9277,6 +9277,74 @@ html[data-reduce-motion="true"] *::after {
   outline-offset: 2px;
 }
 
+/* MV storyboard spec manager */
+.mv-skill-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(320px, 1.2fr);
+  gap: 16px;
+}
+
+@media (max-width: 860px) {
+  .mv-skill-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mv-skill-list {
+  display: grid;
+  gap: 6px;
+  max-height: 460px;
+  overflow: auto;
+  align-content: start;
+}
+
+.mv-skill-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+}
+
+.mv-skill-item.is-active {
+  border-color: var(--accent-border);
+  background: var(--surface-2);
+}
+
+.mv-skill-item-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mv-skill-item-main strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mv-skill-item-actions {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mv-skill-editor {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.mv-skill-textarea {
+  min-height: 260px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
 /* Audio pages: speech recognition and voice cloning */
 /*
  * At the page's 1480px max width this was 1124px (content) + 16px gap +

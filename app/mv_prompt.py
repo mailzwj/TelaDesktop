@@ -28,6 +28,8 @@ from .prompt_h3 import load_skill
 
 MAX_MV_SHOTS = 100
 MAX_SHOT_DURATION_MS = 15_000
+# Below this a shot reads as a flash cut in the finished film.
+MIN_SHOT_DURATION_MS = 3_000
 MAX_SONG_DURATION_S = 60 * 60.0
 # A shot key is normally ``shot_1`` but models sometimes drop the underscore.
 SHOT_KEY_RE = re.compile(r"^shot[_-]?(\d+)$", re.IGNORECASE)
@@ -68,11 +70,27 @@ Hard rules:
   headers: subject_definitions, summary, retention_analysis,
   detailed_description, overall_soundscape, non_diegetic_music.
 - Every prompt mentions `<Audio 1>` and marks it `fully_copy` as the complete
-  final audio track. Never introduce a new speaker `(Sx)` for the copied song.
+  final audio track. Never introduce a new speaker `(Sx)` for the copied song
+  except the on-screen singer, who is always `<Subject 1> (S1)`.
 - Only shots that show the singer reference `<Picture 1>` (or `<Subject 1>`);
   shots without the singer must not mention any picture reference.
-- Shot 1 must contain the song title and singer credit animation, with both
-  names copied verbatim inside English double quotes.
+- A shot that shows the singer AND contains a `<d>` line must write
+  `<Subject 1> (S1)` and must describe the visible mouth action around that
+  line: lips opening, jaw and lips shaping every syllable, the mouth moving
+  continuously while the line plays, synchronized with the vocal layer of
+  `<Audio 1>`. Without a speaker id and this visible action the engine replays
+  the audio but never moves the mouth.
+- Never write `lips pressed together`, `lips sealed`, `lips closed`, `mouth
+  shut`, `teeth clenched` or "no lip-sync" in a shot where the singer is
+  visible, and never hide her mouth (hand, scarf, sidelong face, lowered head)
+  while a lyric line plays.
+- Never leave template placeholders in the output: no `<场景>`, `<X.XX>`,
+  `<歌词原文>` or any other bracket placeholder; write the concrete content.
+- On-screen text follows the storyboard spec that was supplied with this
+  request. When that spec asks for a shot-1 title animation, the song title and
+  the singer credit must appear verbatim inside English double quotes in the
+  first shot. When the spec forbids on-screen text, no shot may show a title,
+  singer credit, subtitle, watermark or logo.
 - Write the prompts in English. Do not add keys other than start_time,
   end_time, duration, and prompt."""
 
@@ -84,6 +102,44 @@ that the singer lip-syncs, and do not invent lyrics. The singer reference
 `<Picture 1>` must still be used in at least one shot."""
 
 _DIALOGUE_TAG_RE = re.compile(r"<d>\s*\[[A-Za-z][A-Za-z -]*\]")
+
+# A visible singer who is never marked as a speaker is treated by the engine as
+# a silent body over replayed music: the audio reference is reused and the lips
+# stay shut.  These checks keep every singing shot answerable to that rule.
+_SINGER_SPEAKER_RE = re.compile(r"<Subject\s*1>\s*\(\s*S1\s*\)|\(\s*S1\s*\)")
+_MOUTH_ACTION_RE = re.compile(
+    r"\blips?\s+(?:open|opens|opening|part|parts|parting|shape|shaping|mov(?:e|es|ing))"
+    r"|\bmouth\s+(?:open|opens|opening|part|parts|parting|shape|shaping|mov(?:e|es|ing))"
+    r"|\bjaw\s+(?:and\s+lips|lips|drop|moving)"
+    r"|\bsyllables?\b",
+    re.IGNORECASE,
+)
+_CLOSED_MOUTH_RE = re.compile(
+    r"lips?\s+(?:pressed|sealed|closed|shut|tightly)"
+    r"|mouth\s+(?:closed|shut|stays?\s+closed)"
+    r"|teeth\s+clenched"
+    r"|no\s+(?:on-screen\s+)?lip-?sync"
+    r"|waits?\s+with\s+(?:her|his)\s+mouth\s+shut"
+    r"|抿嘴|闭口|咬唇|不出声|不做口型|不开口",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_RE = re.compile(r"<([^<>\n]{1,60})>")
+_PLACEHOLDER_TOKEN_RE = re.compile(r"^/?[A-Za-z]+(?:\s+\d+)?$")
+
+
+def find_placeholders(text: str) -> list[str]:
+    """Return leftover template placeholders such as ``<场景>`` or ``<X.XX>``.
+
+    Only real reference tokens (``<Subject 1>``, ``<Audio 1>``, ``<d>``,
+    ``</d>`` ...) are allowed through: everything else is a marker the model
+    copied from a template instead of writing the concrete content.
+    """
+    found: list[str] = []
+    for match in _PLACEHOLDER_RE.finditer(str(text or "")):
+        if _PLACEHOLDER_TOKEN_RE.match(match.group(1).strip()):
+            continue
+        found.append(match.group(0))
+    return found
 
 
 def _dialogue_tags_missing_language(text: str) -> int:
@@ -98,6 +154,181 @@ def _dialogue_tags_missing_language(text: str) -> int:
         if not _DIALOGUE_TAG_RE.match(text, match.start()):
             missing += 1
     return missing
+
+
+_SUBSHOT_RE = re.compile(r"(?m)^[ \t]*\[Shot\s+(\d+)\][ \t]*")
+_SUBSHOT_TIME_RE = re.compile(
+    r"(?i)\bat\s+(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\b|\bAt\s+the\s+(\d{1,2}):(\d{2})"
+)
+
+
+def _subshot_start_ms(block: str) -> int | None:
+    match = _SUBSHOT_TIME_RE.search(block[:160])
+    if not match:
+        return None
+    if match.group(1) is not None:
+        minutes, seconds, fraction = match.group(1), match.group(2), match.group(3) or "0"
+    else:
+        minutes, seconds, fraction = match.group(4), match.group(5), "0"
+    try:
+        return int(minutes) * 60_000 + int(seconds) * 1000 + int(fraction.ljust(3, "0")[:3])
+    except ValueError:
+        return None
+
+
+def trim_out_of_range_subshots(prompt: str, duration_ms: int) -> tuple[str, int]:
+    """Drop sub-shot blocks that belong to a later shot.
+
+    Small models often keep writing the next shots into the current one: their
+    ``detailed_description`` then carries ``[Shot 1] ... [Shot 4]`` with absolute
+    timestamps that run past this shot's end.  Each shot is rendered on its own
+    audio slice, so those blocks would be squeezed into this shot as flash cuts.
+    Rebuilding the board from the remaining blocks is deterministic, so it is
+    repaired here instead of being sent back to the model.
+
+    Returns the (possibly rewritten) prompt and how many blocks were dropped.
+    """
+    text = str(prompt or "")
+    if duration_ms <= 0 or not text:
+        return prompt, 0
+    markers = list(_SUBSHOT_RE.finditer(text))
+    if len(markers) < 2:
+        return prompt, 0
+
+    matches = _SECTION_SPLIT_RE.finditer(text)
+    body_start = body_end = -1
+    parts = list(matches)
+    for index, match in enumerate(parts):
+        if match.group(1).strip().lower() == "detailed_description":
+            body_start = match.end()
+            body_end = parts[index + 1].start() if index + 1 < len(parts) else len(text)
+            break
+    if body_start < 0:
+        return prompt, 0
+
+    bounds = [m for m in markers if body_start <= m.start() < body_end]
+    if len(bounds) < 2:
+        return prompt, 0
+
+    kept: list[tuple[int, str]] = []
+    dropped = 0
+    for index, marker in enumerate(bounds):
+        block_end = bounds[index + 1].start() if index + 1 < len(bounds) else body_end
+        block = text[marker.end() : block_end]
+        start_ms = _subshot_start_ms(block)
+        if start_ms is not None and start_ms >= duration_ms:
+            dropped += 1
+            continue
+        kept.append((marker.start(), block))
+    if not dropped:
+        return prompt, 0
+
+    while kept and not kept[-1][1].strip():
+        kept.pop()
+    if not kept:
+        return prompt, dropped
+
+    rebuilt = "".join(
+        f"[Shot {position}]{block}"
+        for position, (_start, block) in enumerate(kept, start=1)
+    )
+    first = kept[0][0]
+    tail = text[body_end:]
+    if not rebuilt.endswith("\n") and tail.strip():
+        rebuilt = rebuilt.rstrip() + "\n"
+    return text[:first] + rebuilt + tail, dropped
+
+
+# Sections whose ``<Subject 1>`` is allowed to carry the speaker id.  The
+# retention section is excluded on purpose: the guide forbids ``(Sx)`` there.
+_SPEAKER_SECTIONS = ("subject_definitions", "summary", "detailed_description")
+_SECTION_SPLIT_RE = re.compile(
+    r"(?im)^\s*(subject_definitions|summary|retention_analysis|detailed_description"
+    r"|overall_soundscape|non_diegetic_music)\s*:"
+)
+
+# Wording that explicitly keeps the singer off screen, which is legal in the
+# no-singer template (5.2) but must not be asked for a mouth performance.
+_OFFSCREEN_RE = re.compile(
+    r"(?i)\bno\s+(?:the\s+)?(?:singer|subjects?|person|people|figure)s?\b"
+    r"|\bwithout\s+(?:the\s+)?(?:singer|subject|person|figure)s?\b"
+    r"|\b(?:singer|subject)\s+(?:is|stays|remains)\s+(?:not|never|absent|off[- ]screen)"
+    r"|\bnever\s+appears\s+on\s+screen"
+    r"|不出镜|歌手不在画面|没有人物|无人物|画面无歌手"
+)
+
+
+def _section_body(text: str, name: str) -> str:
+    """Return one prompt section's body, or the whole text when absent."""
+    parts = list(_SECTION_SPLIT_RE.finditer(text))
+    for index, match in enumerate(parts):
+        if match.group(1).strip().lower() != name:
+            continue
+        end = parts[index + 1].start() if index + 1 < len(parts) else len(text)
+        return text[match.end() : end]
+    return text if name == "detailed_description" else ""
+
+
+def singer_on_screen(text: str) -> bool:
+    """Whether the singer is meant to be visible in this shot.
+
+    ``subject_definitions`` names the singer for the whole board, so the mere
+    mention of ``<Subject 1>`` cannot decide the question.  A shot that states
+    the singer stays off screen (the legal 5.2 no-singer treatment) is vetoed by
+    that wording; otherwise a declared singer counts as on screen.
+    """
+    body = _section_body(text, "detailed_description")
+    if body and _OFFSCREEN_RE.search(body):
+        return False
+    return "<Picture 1>" in text or bool(re.search(r"<Subject\s*1>", text))
+
+
+def ensure_speaker_tag(prompt: str) -> tuple[str, bool]:
+    """Add the missing ``(S1)`` marker to a singing shot.
+
+    The marker is pure syntax: the engine only drives mouth movement when the
+    on-screen singer is declared as the speaker of the copied vocal layer.  Small
+    models routinely write a correct paragraph (``<Subject 1> sings on camera,
+    lips visibly moving ...``) but drop the ``(S1)`` token, which silently turns
+    the performance into a silent body over replayed music.  Restoring the token
+    changes no creative wording, so it is repaired here instead of being sent
+    back to the model as a defect.
+
+    Returns the (possibly rewritten) prompt and whether anything changed.
+    """
+    text = str(prompt or "")
+    if not text or "<d>" not in text:
+        return prompt, False
+    if _SINGER_SPEAKER_RE.search(text):
+        return prompt, False
+    if not singer_on_screen(text):
+        return prompt, False
+
+    parts: list[str] = []
+    changed = False
+    cursor = 0
+    for match in _SECTION_SPLIT_RE.finditer(text):
+        parts.append(text[cursor : match.start()])
+        parts.append(match.group(0))
+        cursor = match.end()
+    parts.append(text[cursor:])
+
+    for position in range(2, len(parts), 2):
+        header = parts[position - 1].strip().lower().rstrip(":").strip()
+        if header not in _SPEAKER_SECTIONS:
+            continue
+        body = parts[position]
+        if "<Subject 1>" not in body:
+            # The singer is described through <Picture 1> only; inventing a
+            # subject definition is a creative decision, so leave it to the model.
+            continue
+        # Only the first mention in the section needs the marker; repeating it
+        # every time makes the prompt noisy without helping the engine.
+        parts[position] = re.sub(
+            r"<Subject 1>(?!\s*\()", "<Subject 1> (S1)", body, count=1
+        )
+        changed = True
+    return ("".join(parts), True) if changed else (prompt, False)
 
 
 class MvPromptError(ValueError):
@@ -274,6 +505,24 @@ def load_mv_skill() -> str:
     return _FALLBACK_SKILL
 
 
+_TEXT_BAN_PATTERNS = (
+    "不出现任何文字",
+    "全片无任何文字",
+    "全片不出现文字",
+    "不做标题动效",
+    "禁止画面文字",
+    "禁止出现文字",
+    "no on-screen text",
+    "no text on screen",
+)
+
+
+def spec_rejects_text(spec_text: str) -> bool:
+    """True when the selected spec forbids on-screen text, including a shot-1 title."""
+    low = str(spec_text or "").lower()
+    return any(pattern.lower() in low for pattern in _TEXT_BAN_PATTERNS)
+
+
 def build_mv_messages(
     *,
     song_name: str,
@@ -283,6 +532,8 @@ def build_mv_messages(
     duration_s: float,
     image: dict[str, Any],
     image_name: str = "",
+    extra_skill: str = "",
+    extra_skill_name: str = "",
 ) -> list[dict[str, Any]]:
     """Build the vision chat messages for one MV storyboard generation."""
     song = str(song_name or "").strip()
@@ -311,9 +562,16 @@ def build_mv_messages(
         "of experience. Follow the bundled skill guide and the MiniMax H3 Ref2VA "
         "prompt guide below, then obey the JSON contract at the very end.",
         load_mv_skill(),
-        load_skill("Ref2VA"),
-        _JSON_CONTRACT,
     ]
+    extra = str(extra_skill or "").strip()
+    if extra:
+        label = str(extra_skill_name or "").strip() or "自定义分镜规范"
+        system_parts.append(
+            "The user added the following house rules for this project. They refine "
+            f"the guide above ({label}); where they conflict, the house rules win. "
+            "They never override the JSON contract.\n\n" + extra
+        )
+    system_parts.extend([load_skill("Ref2VA"), _JSON_CONTRACT])
     if not timed:
         system_parts.append(_EMPTY_LYRICS_OVERRIDE)
 
@@ -343,10 +601,17 @@ def build_mv_messages(
         "（或 <Subject 1>）让歌手出镜；逐镜渲染只会给引用了 <Picture 1> 的镜头传这张图，"
         "所有分镜都不引用会导致成片完全不携带歌手参考图。"
     )
-    user_lines.append(
-        "画面文字要求：第一个分镜必须包含歌名与歌手名的展示动效；两个名称逐字使用原文，"
-        "放在英文双引号内。"
-    )
+    if spec_rejects_text(extra):
+        user_lines.append(
+            "画面文字要求：本次选用的分镜规范要求片头与全片都不出现任何文字——所有镜头"
+            "（含首镜）都不要写歌名、歌手名、标题、字幕、水印或 logo 文字，也不写标题动效；"
+            "首镜只用纯画面渐显开场。"
+        )
+    else:
+        user_lines.append(
+            f"画面文字要求：本次选用的分镜规范要求首镜标题动效——歌名“{song}”与歌手名“{singer}”"
+            "逐字原文并放在英文双引号内，只出现在首镜；其余镜头不写字幕、水印与 logo。"
+        )
     if image_name:
         user_lines.append(f"参考图文件：{image_name}")
     user_text = "\n".join(user_lines)
@@ -456,6 +721,7 @@ def normalize_mv_storyboard(
         entries = entries[:MAX_MV_SHOTS]
 
     previous_end: int | None = None
+    tagged_shots: list[int] = []
     for position, (number, value) in enumerate(entries, start=1):
         field_name = f"shot_{number}"
         if not isinstance(value, dict):
@@ -531,6 +797,13 @@ def normalize_mv_storyboard(
                 f"分镜时长 {computed_ms / 1000:.3f}s 超过 15s 上限",
                 field_name,
             )
+        elif position != len(entries) and computed_ms < MIN_SHOT_DURATION_MS:
+            _add(
+                result.warnings,
+                "MV_SHOT_FLASH_CUT",
+                f"分镜时长 {computed_ms / 1000:.3f}s 低于 3s，成片会像闪切",
+                field_name,
+            )
         raw_duration = value.get("duration")
         try:
             declared = float(raw_duration)
@@ -545,6 +818,18 @@ def normalize_mv_storyboard(
             )
 
         prompt = str(value.get("prompt") or "").strip()
+        if prompt:
+            prompt, dropped = trim_out_of_range_subshots(prompt, computed_ms)
+            if dropped:
+                _add(
+                    result.warnings,
+                    "MV_SUBSHOT_OUT_OF_RANGE",
+                    f"{field_name}：删掉了 {dropped} 个子分镜：它们的时间戳超出本镜范围，属于后面的镜头",
+                    f"{field_name}.prompt",
+                )
+            prompt, tagged = ensure_speaker_tag(prompt)
+            if tagged:
+                tagged_shots.append(number)
         if not prompt:
             _add(result.defects, "MV_PROMPT_EMPTY", "prompt 不能为空", f"{field_name}.prompt")
         result.storyboard[f"shot_{number}"] = {
@@ -554,6 +839,16 @@ def normalize_mv_storyboard(
             "prompt": prompt,
         }
         previous_end = end
+
+    if tagged_shots:
+        scope = "、".join(f"shot_{number}" for number in tagged_shots)
+        _add(
+            result.warnings,
+            "MV_SPEAKER_TAG_ADDED",
+            f"{len(tagged_shots)} 个出镜镜头没写 (S1)，已自动补上说话人标记"
+            f"（{scope}；引擎靠它驱动口型）",
+            "",
+        )
 
     if not result.storyboard:
         return result
@@ -639,6 +934,51 @@ def normalize_mv_storyboard(
                 "prompt 未引用 <Audio 1>",
                 f"{field_name}.prompt",
             )
+        singer_visible = singer_on_screen(prompt)
+        has_dialogue = "<d>" in prompt
+        declared_singer = "<Picture 1>" in prompt or bool(
+            re.search(r"<Subject\s*1>", prompt)
+        )
+        if declared_singer and has_dialogue and not singer_visible:
+            _add(
+                result.warnings,
+                "MV_SINGER_OFFSCREEN_SHOT",
+                f"{field_name}：本镜声明了歌手形象但画面里没有她：要么写成她开口演唱，"
+                "要么按不出镜处理，删掉 <Picture 1>／<Subject 1> 并改用 [audio reuse]",
+                f"{field_name}.prompt",
+            )
+        if singer_visible and has_dialogue:
+            if not _SINGER_SPEAKER_RE.search(prompt):
+                _add(
+                    result.defects,
+                    "MV_SINGER_SPEAKER_MISSING",
+                    "出镜歌手镜没有写 <Subject 1> (S1)；引擎会把歌声当背景音乐复用，人物不张嘴",
+                    f"{field_name}.prompt",
+                )
+            if not _MOUTH_ACTION_RE.search(prompt):
+                _add(
+                    result.defects,
+                    "MV_LIPSYNC_ACTION_MISSING",
+                    "出镜歌手镜没有写嘴部开合的可见动作（lips opening / shaping syllables）",
+                    f"{field_name}.prompt",
+                )
+        if singer_visible:
+            closed = _CLOSED_MOUTH_RE.search(prompt)
+            if closed:
+                _add(
+                    result.defects,
+                    "MV_LIPSYNC_MOUTH_CLOSED",
+                    f"出现闭口措辞“{closed.group(0)}”，歌词播放时人物会闭嘴不唱",
+                    f"{field_name}.prompt",
+                )
+        placeholders = find_placeholders(prompt)
+        if placeholders:
+            _add(
+                result.warnings,
+                "MV_PLACEHOLDER_LEFT",
+                "提示词残留模板占位符：" + "、".join(sorted(set(placeholders))[:4]),
+                f"{field_name}.prompt",
+            )
         if "<Picture 1>" in prompt or "<Subject 1>" in prompt:
             any_picture = True
         if "<d>" in prompt:
@@ -648,7 +988,7 @@ def normalize_mv_storyboard(
                 _add(
                     result.warnings,
                     "MV_DIALOGUE_LANGUAGE_MISSING",
-                    f"有 {missing_language} 个 <d> 标签缺少 [Language] 语言标记",
+                    f"{field_name}：有 {missing_language} 个 <d> 标签缺少 [Language] 语言标记",
                     f"{field_name}.prompt",
                 )
 
@@ -680,22 +1020,6 @@ def normalize_mv_storyboard(
             "",
         )
 
-    first = result.storyboard.get("shot_1")
-    if first and first.get("prompt"):
-        if song_name and not _contains_text(first["prompt"], song_name):
-            _add(
-                result.defects,
-                "MV_TITLE_NAME_MISSING",
-                "首镜 prompt 缺少歌名",
-                "shot_1.prompt",
-            )
-        if singer_name and not _contains_text(first["prompt"], singer_name):
-            _add(
-                result.defects,
-                "MV_SINGER_NAME_MISSING",
-                "首镜 prompt 缺少歌手名",
-                "shot_1.prompt",
-            )
     return result
 
 
@@ -711,7 +1035,10 @@ def validate_shot_prompt(
 
     This is intentionally narrower than whole-board normalization: timestamps
     and cross-shot continuity stay owned by the storyboard, while the prompt can
-    be checked in isolation before it is saved.
+    be checked in isolation before it is saved.  ``song_name`` / ``singer_name``
+    stay in the signature for API compatibility; on-screen text is a spec
+    decision (the bundled guide asks for a shot-1 title animation, a user spec
+    may forbid all on-screen text), so neither name is validated here.
     """
     defects: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
@@ -742,7 +1069,7 @@ def validate_shot_prompt(
         _add(
             warnings,
             "MV_DIALOGUE_LANGUAGE_MISSING",
-            f"有 {missing_language} 个 <d> 标签缺少 [Language] 语言标记",
+            f"{field_name}：有 {missing_language} 个 <d> 标签缺少 [Language] 语言标记",
             field_name,
         )
     if lyrics_timeline and not has_dialogue:
@@ -759,37 +1086,72 @@ def validate_shot_prompt(
             "没有时间轴歌词，但提示词中出现 <d> 标签",
             field_name,
         )
-    if int(shot_index) == 1:
-        if song_name and not _contains_text(text, song_name):
-            _add(defects, "MV_TITLE_NAME_MISSING", "首镜提示词缺少歌名", field_name)
-        if singer_name and not _contains_text(text, singer_name):
-            _add(defects, "MV_SINGER_NAME_MISSING", "首镜提示词缺少歌手名", field_name)
+    singer_visible = singer_on_screen(text)
+    if singer_visible and has_dialogue:
+        if not _SINGER_SPEAKER_RE.search(text):
+            _add(
+                warnings,
+                "MV_SINGER_SPEAKER_MISSING",
+                "出镜歌手镜缺少 <Subject 1> (S1)，渲染时人物不会张嘴对口型",
+                field_name,
+            )
+        if not _MOUTH_ACTION_RE.search(text):
+            _add(
+                warnings,
+                "MV_LIPSYNC_ACTION_MISSING",
+                "台词旁缺少嘴部开合动作描述（lips opening / shaping syllables）",
+                field_name,
+            )
+    if singer_visible:
+        closed = _CLOSED_MOUTH_RE.search(text)
+        if closed:
+            _add(
+                warnings,
+                "MV_LIPSYNC_MOUTH_CLOSED",
+                f"出现闭口措辞“{closed.group(0)}”，会让人物闭嘴不唱",
+                field_name,
+            )
+    placeholders = find_placeholders(text)
+    if placeholders:
+        _add(
+            warnings,
+            "MV_PLACEHOLDER_LEFT",
+            "提示词残留模板占位符：" + "、".join(sorted(set(placeholders))[:4]),
+            field_name,
+        )
     return defects, warnings
 
 
 def repair_instruction(result: MvStoryboardResult, *, max_items: int = 8) -> str:
     """Build the follow-up user message that asks the model to fix defects."""
     lines = ["Your previous JSON failed validation. Fix every item below and return the complete corrected JSON object only."]
+    lip_sync_hint = (
+        "For every shot that shows the singer while its <d> line plays, add the exact tokens "
+        "\"<Subject 1> (S1)\" plus visible mouth wording, for example: "
+        "\"<Subject 1> (S1) sings on camera, lips opening and her jaw and lips shaping every "
+        "syllable in continuous synchronization with the vocal layer of <Audio 1>; her mouth "
+        "keeps moving for the whole line and never presses her lips together.\" "
+        "If a shot has no singer in frame, remove <Picture 1> and <Subject 1> from it and use "
+        "the [audio reuse] summary instead."
+    )
+    emitted_hint = False
     for item in result.defects[:max_items]:
         field_name = item.get("field") or "-"
         lines.append(f"- [{item.get('code')}] {field_name}: {item.get('message')}")
+        if item.get("code") in (
+            "MV_SINGER_SPEAKER_MISSING",
+            "MV_LIPSYNC_ACTION_MISSING",
+            "MV_LIPSYNC_MOUTH_CLOSED",
+        ):
+            if not emitted_hint:
+                lines.append(f"  Fix: {lip_sync_hint}")
+                emitted_hint = True
     if len(result.defects) > max_items:
         lines.append(f"- ... and {len(result.defects) - max_items} more structural problems.")
     lines.append(
         "Keep the same creative intent. Do not return markdown fences, explanations, or partial shots."
     )
     return "\n".join(lines)
-
-
-def _contains_text(prompt: str, needle: str) -> bool:
-    text = str(needle or "").strip()
-    if not text:
-        return True
-    if text.lower() in prompt.lower():
-        return True
-    # Latin titles may be quoted with straight or curly quotes; the substring
-    # check above already covers that. Chinese names are exact.
-    return False
 
 
 def _add(bucket: list[dict[str, str]], code: str, message: str, field_name: str) -> None:

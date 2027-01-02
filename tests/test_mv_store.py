@@ -59,6 +59,21 @@ def test_shot_frames_rejects_over_fifteen_seconds() -> None:
         mv.shot_frames(15.1)
 
 
+def test_transition_frames_stay_under_a_quarter_and_inside_the_ceiling() -> None:
+    assert mv.transition_frames(5.0, 5.0) == 12
+    assert mv.transition_frames(3.0, 3.0) == 12
+    assert mv.transition_frames(1.0, 1.0) == 6
+    assert mv.transition_frames(14.2, 5.0) == 7
+    assert mv.transition_frames(14.4, 5.0) == 0
+    assert mv.transition_frames(14.9, 5.0) == 0
+    assert mv.transition_frames(0.0, 5.0) == 0
+
+
+def test_shot_frames_tail_extends_keep_frames() -> None:
+    assert mv.shot_frames(5.0, extra_s=0.5) == (158, 132)
+    assert mv.shot_frames(5.0) == (158, 120)
+
+
 def test_create_list_load_update_delete(tmp_path: Path) -> None:
     store = mv.MvStore(tmp_path / "mv")
     project = store.create(inputs=_inputs(), storyboard=_storyboard(), render={"aspect": "9:16"})
@@ -70,7 +85,12 @@ def test_create_list_load_update_delete(tmp_path: Path) -> None:
     assert project["render"]["selfLift"]["scale"] == 2.0
     assert [shot["index"] for shot in project["shots"]] == [1, 2]
     assert project["shots"][0]["genFrames"] == 158
-    assert project["shots"][0]["keepFrames"] == 120
+    # Shot 1 carries a dissolve tail for the cut into shot 2; shot 2 has none.
+    assert project["shots"][0]["nominalFrames"] == 120
+    assert project["shots"][0]["transFrames"] == 12
+    assert project["shots"][0]["keepFrames"] == 132
+    assert project["shots"][1]["transFrames"] == 0
+    assert project["shots"][1]["keepFrames"] == project["shots"][1]["nominalFrames"]
 
     listed = store.list()
     assert len(listed) == 1

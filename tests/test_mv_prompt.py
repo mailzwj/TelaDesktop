@@ -32,6 +32,11 @@ def _prompt(
     if audio:
         text += "\nThe complete audio track is copied from <Audio 1> unchanged."
     if dialogue:
+        if picture:
+            text += (
+                "\n<Subject 1> (S1) sings on camera, lips opening and shaping every syllable"
+                " in sync with <Audio 1>."
+            )
         text += "\n<d>[Chinese] 测试歌词</d>"
     if title:
         text += '\nSong title "测试歌名" and singer credit "网络歌手" appear on screen.'
@@ -105,9 +110,255 @@ def test_last_shot_extension_cannot_exceed_fifteen_seconds() -> None:
     assert "MV_SHOT_TOO_LONG" in codes
 
 
+def test_short_shot_gets_a_flash_cut_warning() -> None:
+    data = {
+        "shot_1": _shot("00:00.000", "00:10.000", _prompt(), duration=10.0),
+        "shot_2": _shot("00:10.000", "00:10.720", _prompt(), duration=0.72),
+        "shot_3": _shot("00:10.720", "00:18.000", _prompt(), duration=7.28),
+    }
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=18_000,
+        lyrics_timeline=False,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    codes = {item["code"] for item in result.warnings}
+    assert "MV_SHOT_FLASH_CUT" in codes
+    assert not result.defects
+
+
+def test_offscreen_singer_shot_skips_lipsync_checks() -> None:
+    prompt = "\n".join(
+        [
+            "subject_definitions:",
+            "<Subject 1> is the singer in <Picture 1>.",
+            "<Audio 1> is the copied track.",
+            "summary:",
+            "[audio reuse] A landscape answers the lyric; the singer never appears on screen.",
+            "retention_analysis:",
+            "<Audio 1>: fully_copy - reused 1:1.",
+            "detailed_description:",
+            "[Shot 1] Wide shot of waves on black rocks, with no singer on screen.",
+            "<d>[Chinese] 测试歌词</d>",
+            "overall_soundscape:",
+            "Taken from <Audio 1>.",
+            "non_diegetic_music:",
+            "<Audio 1> reused unchanged.",
+        ]
+    )
+    data = {"shot_1": _shot("00:00.000", "00:05.000", prompt)}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    defects = {item["code"] for item in result.defects}
+    warnings = {item["code"] for item in result.warnings}
+    # A shot that keeps her off screen is legal (5.2), so no mouth work is asked.
+    assert "MV_LIPSYNC_ACTION_MISSING" not in defects
+    assert "MV_SINGER_SPEAKER_MISSING" not in defects
+    # ... but the mixed declaration is flagged so the model can clean it up.
+    assert "MV_SINGER_OFFSCREEN_SHOT" in warnings
+
+
+def test_repair_instruction_spells_out_the_speaker_syntax() -> None:
+    data = {
+        "shot_1": _shot(
+            "00:00.000",
+            "00:05.000",
+            "subject_definitions:\n<Subject 1> is the singer in <Picture 1>.\n<Audio 1> is the track.\n"
+            "summary:\n[reference generation + audio reuse] <Subject 1> sings.\n"
+            "retention_analysis:\n<Audio 1>: fully_copy.\n"
+            "detailed_description:\n[Shot 1] <Subject 1> performs.\n<d>[Chinese] 测试歌词</d>\n"
+            "overall_soundscape:\nFrom <Audio 1>.\nnon_diegetic_music:\n<Audio 1> reused.",
+        )
+    }
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    assert result.defects
+    text = mv_prompt.repair_instruction(result)
+    assert "<Subject 1> (S1)" in text
+    assert "lips opening" in text
+
+
+def test_subshots_past_the_shot_end_are_dropped() -> None:
+    prompt = "\n".join(
+        [
+            "subject_definitions:",
+            "<Subject 1> is the singer in <Picture 1>.",
+            "<Audio 1> is the copied track.",
+            "summary:",
+            "[reference generation + audio reuse] <Subject 1> sings.",
+            "retention_analysis:",
+            "<Audio 1>: fully_copy.",
+            "detailed_description:",
+            "The style sentence for the whole MV.",
+            "[Shot 1] <Subject 1> sings on camera, lips opening.",
+            "[Shot 2] At 00:05.600, a cross-dissolve blends into the next shot.",
+            "[Shot 3] At 00:11.200, another cross-dissolve.",
+            "overall_soundscape:",
+            "From <Audio 1>.",
+            "non_diegetic_music:",
+            "<Audio 1> reused unchanged.",
+        ]
+    )
+    trimmed, dropped = mv_prompt.trim_out_of_range_subshots(prompt, 5_600)
+    assert dropped == 2
+    assert "[Shot 2]" not in trimmed
+    assert trimmed.count("[Shot 1]") == 1
+    # The trailing sections must survive the rewrite.
+    assert "overall_soundscape:" in trimmed
+    assert "non_diegetic_music:" in trimmed
+
+
+def test_subshots_inside_the_shot_are_kept() -> None:
+    prompt = "\n".join(
+        [
+            "detailed_description:",
+            "[Shot 1] opens on the shore.",
+            "[Shot 2] At 00:03.200, a gentle cross-dissolve blends the framing.",
+            "overall_soundscape:",
+            "From <Audio 1>.",
+        ]
+    )
+    trimmed, dropped = mv_prompt.trim_out_of_range_subshots(prompt, 5_600)
+    assert dropped == 0
+    assert trimmed == prompt
+
+
+def test_subshot_overflow_is_reported_on_the_storyboard() -> None:
+    prompt = _prompt().replace(
+        "[Shot 1] The singer performs under a practical lamp.",
+        "[Shot 1] The singer performs under a practical lamp.\n"
+        "[Shot 2] At 00:09.500, a cross-dissolve begins.",
+    )
+    data = {"shot_1": _shot("00:00.000", "00:05.000", prompt)}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    warnings = {item["code"] for item in result.warnings}
+    assert "MV_SUBSHOT_OUT_OF_RANGE" in warnings
+    assert "[Shot 2] At 00:09.500" not in result.storyboard["shot_1"]["prompt"]
+
+
 def test_plain_lyrics_have_no_timeline() -> None:
     assert mv_prompt.parse_timed_lyrics("只有一句没有时间的歌词") == []
     assert mv_prompt.lyrics_have_timeline("") is False
+
+
+def _singer_prompt_without_tag() -> str:
+    # Mirrors what Qwen3.5-9B actually returned: correct singing prose, no (S1).
+    return "\n".join(
+        [
+            "subject_definitions:",
+            "<Subject 1> is the singer in <Picture 1>.",
+            "<Audio 1> is the copied track.",
+            "summary:",
+            "[reference generation + audio reuse] <Subject 1> sings on the shore.",
+            "retention_analysis:",
+            "<Subject 1> (appears in [Shot 1]): fully_preserved - face retained.",
+            "<Audio 1>: fully_copy - reused 1:1.",
+            "detailed_description:",
+            "[Shot 1] <Subject 1> sings on camera, lips visibly moving against <Audio 1>.",
+            "<d>[Chinese] 测试歌词</d>",
+            "overall_soundscape:",
+            "Taken from <Audio 1>.",
+            "non_diegetic_music:",
+            "<Audio 1> reused unchanged.",
+        ]
+    )
+
+
+def test_ensure_speaker_tag_adds_marker_outside_retention() -> None:
+    fixed, changed = mv_prompt.ensure_speaker_tag(_singer_prompt_without_tag())
+    assert changed is True
+    assert "<Subject 1> (S1) is the singer in <Picture 1>." in fixed
+    assert "<Subject 1> (S1) sings on the shore." in fixed
+    assert "<Subject 1> (S1) sings on camera" in fixed
+    # retention_analysis must stay free of (Sx)
+    assert "<Subject 1> (appears in [Shot 1])" in fixed
+
+
+def test_ensure_speaker_tag_is_idempotent() -> None:
+    once, _ = mv_prompt.ensure_speaker_tag(_singer_prompt_without_tag())
+    twice, changed = mv_prompt.ensure_speaker_tag(once)
+    assert changed is False
+    assert twice == once
+    assert once.count("(S1) (S1)") == 0
+
+
+def test_ensure_speaker_tag_skips_shots_without_lyrics() -> None:
+    text = "subject_definitions:\n<Subject 1> is the singer in <Picture 1>."
+    fixed, changed = mv_prompt.ensure_speaker_tag(text)
+    assert changed is False and fixed == text
+
+
+def test_ensure_speaker_tag_skips_audio_only_shots() -> None:
+    text = "subject_definitions:\n<Audio 1> is the track.\n<d>[Chinese] 测试歌词</d>"
+    fixed, changed = mv_prompt.ensure_speaker_tag(text)
+    assert changed is False and fixed == text
+
+
+def test_ensure_speaker_tag_leaves_picture_only_shot_alone() -> None:
+    text = "\n".join(
+        [
+            "subject_definitions:",
+            "<Audio 1> is the copied track.",
+            "detailed_description:",
+            "[Shot 1] Someone in <Picture 1> stands on the shore.",
+            "<d>[Chinese] 测试歌词</d>",
+        ]
+    )
+    fixed, changed = mv_prompt.ensure_speaker_tag(text)
+    assert changed is False
+    assert fixed == text
+
+
+def test_storyboard_missing_speaker_tag_is_repaired_not_rejected() -> None:
+    data = {"shot_1": _shot("00:00.000", "00:08.000", _singer_prompt_without_tag())}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=8_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    codes = {item["code"] for item in result.warnings}
+    assert "MV_SINGER_SPEAKER_MISSING" not in {item["code"] for item in result.defects}
+    assert "MV_SPEAKER_TAG_ADDED" in codes
+    assert "(S1)" in result.storyboard["shot_1"]["prompt"]
+
+
+def test_speaker_tag_warning_is_aggregated_per_board() -> None:
+    data = {
+        "shot_1": _shot("00:00.000", "00:06.000", _singer_prompt_without_tag()),
+        "shot_2": _shot("00:06.000", "00:12.000", _singer_prompt_without_tag()),
+        "shot_3": _shot("00:12.000", "00:18.000", _singer_prompt_without_tag()),
+    }
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=18_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    tagged = [item for item in result.warnings if item["code"] == "MV_SPEAKER_TAG_ADDED"]
+    assert len(tagged) == 1
+    assert "3 个出镜镜头" in tagged[0]["message"]
+    assert "shot_1、shot_2、shot_3" in tagged[0]["message"]
+    assert "(S1)" in result.storyboard["shot_3"]["prompt"]
 
 
 def test_parse_storyboard_tolerates_fences_and_literal_newlines() -> None:
@@ -233,7 +484,8 @@ def test_normalize_requires_singer_image_even_with_timed_lyrics() -> None:
     assert "Picture 1" in message
 
 
-def test_normalize_reports_title_names() -> None:
+def test_normalize_does_not_require_title_names() -> None:
+    """On-screen text is a spec decision, so no name warning is raised."""
     data = {
         "shot_1": _shot(
             "00:00.000",
@@ -248,9 +500,10 @@ def test_normalize_reports_title_names() -> None:
         song_name="测试歌名",
         singer_name="网络歌手",
     )
-    codes = {item["code"] for item in result.defects}
-    assert "MV_TITLE_NAME_MISSING" in codes
-    assert "MV_SINGER_NAME_MISSING" in codes
+    codes = {item["code"] for item in result.warnings}
+    defect_codes = {item["code"] for item in result.defects}
+    assert "MV_TITLE_NAME_MISSING" not in codes | defect_codes
+    assert "MV_SINGER_NAME_MISSING" not in codes | defect_codes
 
 
 def test_normalize_reports_overlap_and_tail() -> None:
@@ -312,6 +565,44 @@ def test_build_mv_messages_empty_lyrics_override() -> None:
     assert "未指定" in messages[1]["content"][0]["text"]
 
 
+def test_spec_rejects_text_detects_both_phrasings() -> None:
+    assert mv_prompt.spec_rejects_text("片头与全片不出现任何文字，也不做标题动效")
+    assert mv_prompt.spec_rejects_text("No on-screen text anywhere in the film.")
+    assert not mv_prompt.spec_rejects_text("首镜必须有歌名＋歌手名的标题动效")
+    assert not mv_prompt.spec_rejects_text("")
+
+
+def test_build_mv_messages_drops_title_requirement_when_spec_forbids_text() -> None:
+    messages = mv_prompt.build_mv_messages(
+        song_name="大海",
+        singer_name="张雨生",
+        style="",
+        lyrics="",
+        duration_s=45,
+        image={"data": b"x", "mime": "image/png"},
+        extra_skill="片头与全片不出现任何文字，也不做标题动效。",
+        extra_skill_name="MV-skill-v2",
+    )
+    text = messages[1]["content"][0]["text"]
+    assert "都不要写歌名、歌手名" in text
+    assert "纯画面渐显开场" in text
+    assert "歌名“大海”" not in text
+
+
+def test_build_mv_messages_keeps_title_wording_for_bundled_spec() -> None:
+    messages = mv_prompt.build_mv_messages(
+        song_name="大海",
+        singer_name="张雨生",
+        style="",
+        lyrics="",
+        duration_s=45,
+        image={"data": b"x", "mime": "image/png"},
+    )
+    text = messages[1]["content"][0]["text"]
+    assert "歌名“大海”" in text
+    assert "歌手名“张雨生”" in text
+
+
 def test_repair_instruction_lists_defects() -> None:
     result = mv_prompt.MvStoryboardResult(
         defects=[
@@ -356,17 +647,17 @@ def test_validate_shot_prompt_reports_sections_and_audio() -> None:
     assert warnings == []
 
 
-def test_validate_shot_prompt_requires_first_shot_title() -> None:
-    issues, _warnings = mv_prompt.validate_shot_prompt(
+def test_validate_shot_prompt_ignores_first_shot_title_names() -> None:
+    issues, warnings = mv_prompt.validate_shot_prompt(
         _prompt(title=False),
         shot_index=1,
         song_name="测试歌名",
         singer_name="网络歌手",
         lyrics_timeline=True,
     )
-    codes = {item["code"] for item in issues}
-    assert "MV_TITLE_NAME_MISSING" in codes
-    assert "MV_SINGER_NAME_MISSING" in codes
+    codes = {item["code"] for item in warnings} | {item["code"] for item in issues}
+    assert "MV_TITLE_NAME_MISSING" not in codes
+    assert "MV_SINGER_NAME_MISSING" not in codes
 
 
 def test_validate_shot_prompt_rejects_empty() -> None:
@@ -409,3 +700,89 @@ def test_normalize_checks_every_dialogue_tag() -> None:
     )
     codes = {item["code"] for item in result.warnings}
     assert "MV_DIALOGUE_LANGUAGE_MISSING" in codes
+
+
+def test_lipsync_requires_speaker_id_and_mouth_action() -> None:
+    prompt = _prompt(dialogue=False) + "\n<d>[Chinese] 测试歌词</d>"
+    data = {"shot_1": _shot("00:00.000", "00:05.000", prompt)}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    defects = {item["code"] for item in result.defects}
+    warnings = {item["code"] for item in result.warnings}
+    # The missing ``(S1)`` is syntax, so it is repaired instead of rejected ...
+    assert "MV_SINGER_SPEAKER_MISSING" not in defects
+    assert "MV_SPEAKER_TAG_ADDED" in warnings
+    assert "(S1)" in result.storyboard["shot_1"]["prompt"]
+    # ... but a missing mouth action is a creative gap, so it still blocks.
+    assert "MV_LIPSYNC_ACTION_MISSING" in defects
+
+
+def test_lipsync_still_rejects_picture_only_singer_shot() -> None:
+    prompt = (
+        "subject_definitions:\n<Audio 1> is the copied track.\n"
+        "detailed_description:\n[Shot 1] The singer in <Picture 1> performs.\n"
+        "<d>[Chinese] 测试歌词</d>\n"
+        'Song title "测试歌名" and singer credit "网络歌手" appear on screen.'
+    )
+    data = {"shot_1": _shot("00:00.000", "00:05.000", prompt)}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    defects = {item["code"] for item in result.defects}
+    # No <Subject 1> to attach the marker to, so the model has to be asked.
+    assert "MV_SINGER_SPEAKER_MISSING" in defects
+
+
+def test_lipsync_rejects_closed_mouth_wording() -> None:
+    prompt = _prompt(dialogue=True).replace(
+        "lips opening and shaping every syllable in sync with <Audio 1>",
+        "lips pressed together as if holding back tears",
+    )
+    data = {"shot_1": _shot("00:00.000", "00:05.000", prompt)}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    codes = {item["code"] for item in result.defects}
+    assert "MV_LIPSYNC_MOUTH_CLOSED" in codes
+    # The closed-mouth phrase no longer counts as a mouth action either.
+    assert "MV_LIPSYNC_ACTION_MISSING" in codes
+
+
+def test_placeholders_are_reported_and_tokens_allowed() -> None:
+    prompt = _prompt(dialogue=True) + "\nA singer stands in <场景> for <X.XX> seconds."
+    data = {"shot_1": _shot("00:00.000", "00:05.000", prompt)}
+    result = mv_prompt.normalize_mv_storyboard(
+        data,
+        duration_ms=5_000,
+        lyrics_timeline=True,
+        song_name="测试歌名",
+        singer_name="网络歌手",
+    )
+    assert "MV_PLACEHOLDER_LEFT" in {item["code"] for item in result.warnings}
+    assert mv_prompt.find_placeholders("<Subject 1>, <Picture 1>, <Audio 1>, <Video 2>, <d>, </d>") == []
+    assert mv_prompt.find_placeholders("<场景>") == ["<场景>"]
+
+
+def test_validate_shot_prompt_warns_lipsync_problems() -> None:
+    prompt = _prompt(dialogue=False) + "\n<d>[Chinese] 测试歌词</d>"
+    issues, warnings = mv_prompt.validate_shot_prompt(
+        prompt,
+        shot_index=2,
+        lyrics_timeline=True,
+    )
+    codes = {item["code"] for item in warnings}
+    assert "MV_SINGER_SPEAKER_MISSING" in codes
+    assert "MV_LIPSYNC_ACTION_MISSING" in codes

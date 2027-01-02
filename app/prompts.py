@@ -223,6 +223,8 @@ class PromptService:
         *,
         ffmpeg: str | Path | None = None,
         ffprobe: str | Path | None = None,
+        extra_skill: str = "",
+        extra_skill_name: str = "",
     ) -> dict[str, Any]:
         """Generate one validated MV shot JSON with the vision-capable provider."""
         audio_path = str(payload.get("audioPath") or "").strip()
@@ -278,6 +280,8 @@ class PromptService:
                 duration_s=float(duration),
                 image=prepared.images[0],
                 image_name=Path(image_path).name,
+                extra_skill=extra_skill,
+                extra_skill_name=extra_skill_name,
             )
             timed = lyrics_have_timeline(lyrics)
             best = None
@@ -318,6 +322,15 @@ class PromptService:
                 raise MvPromptError("模型没有返回可解析的分镜 JSON", "MV_STORYBOARD_NOT_JSON")
             if best.defects:
                 first = best.defects[0]
+                # The rejected draft is the only evidence of what the model actually
+                # wrote; keep a truncated copy in the log so a tag-format problem
+                # (e.g. full-width `（S1）`) can be diagnosed without a rerun.
+                log.warning(
+                    "MV storyboard rejected after %s attempt(s): %s | draft head: %s",
+                    attempts,
+                    first.get("code"),
+                    (last_content or "")[:3000],
+                )
                 raise MvPromptError(
                     "分镜 JSON 未通过校验，请重新生成",
                     "MV_STORYBOARD_INVALID",
@@ -328,6 +341,11 @@ class PromptService:
             meta["attempts"] = attempts
             meta["shotCount"] = best.shot_count
             meta["warnings"] = best.warnings
+            meta["skill"] = {
+                "builtin": "h3-mv-spec-v2",
+                "extra": extra_skill_name if extra_skill.strip() else "",
+                "extraChars": len(extra_skill.strip()),
+            }
             referenced = [
                 key
                 for key, shot in best.storyboard.items()

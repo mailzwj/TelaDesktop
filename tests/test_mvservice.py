@@ -133,7 +133,7 @@ def _fake_media(monkeypatch, tmp_path: Path) -> None:
         output.write_bytes(b"mp4")
         return output
 
-    def concat_shots(_ffmpeg, paths, output):
+    def concat_shots(_ffmpeg, paths, output, **_kwargs):
         assert len(paths) == 2
         output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)

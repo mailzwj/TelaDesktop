@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  AlignHorizontalSpaceAround,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -10,10 +11,12 @@ import {
   ListChecks,
   Loader2,
   Music,
+  Mic,
   Pencil,
   Play,
   RefreshCw,
   Save,
+  Scissors,
   ScrollText,
   SlidersHorizontal,
   Square,
@@ -29,6 +32,7 @@ import type {
   MvProjectSummary,
   MvPromptValidation,
   MvShot,
+  MvSkillSummary,
   MvStoryboardShot,
 } from "../lib/types";
 import type { BadgeTone } from "../components/ui";
@@ -55,6 +59,9 @@ import {
   ModelDependencyWarning,
 } from "../components/models/ModelDependencyStatus";
 import { MvReadDialog } from "../components/mv/MvReadDialog";
+import { MvSkillDialog } from "../components/mv/MvSkillDialog";
+import { AudioTrimDialog } from "../components/audio/AudioTrimDialog";
+import { MediaFilePreview } from "../components/audio/MediaFilePreview";
 import { useMvStore } from "../stores/mv";
 import { toast } from "../stores/toasts";
 
@@ -62,6 +69,18 @@ const AUDIO_FILTERS = [
   { label: "音频", pattern: "*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus" },
 ];
 const IMAGE_FILTERS = [{ label: "图片", pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp" }];
+
+/** Languages the bundled ASR + forced aligner can time-stamp. */
+const LYRICS_LANGS = [
+  { value: "zh", label: "中文" },
+  { value: "en", label: "English" },
+  { value: "yue", label: "粤语" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+];
+
+/** Statuses where the ASR job will not change anymore. */
+const JOB_FINAL_STATES = new Set(["succeeded", "failed", "cancelled", "interrupted", "stopped"]);
 
 const STATUS_LABEL: Record<string, string> = {
   confirmed: "已保存",
@@ -161,6 +180,24 @@ export function MvPage({
   const [readOpen, setReadOpen] = useState(false);
   const [dependencyProfile, setDependencyProfile] = useState<MinimalProfile | null>(null);
   const [confirm, setConfirm] = useState<"reset" | "delete" | null>(null);
+  const [skills, setSkills] = useState<MvSkillSummary[]>([]);
+  const [skillDialogOpen, setSkillDialogOpen] = useState(false);
+  const [trimOpen, setTrimOpen] = useState(false);
+  const [lyricsLang, setLyricsLang] = useState("zh");
+  const [lyricsBusy, setLyricsBusy] = useState<null | "extract" | "align">(null);
+
+  const refreshSkills = useCallback(async () => {
+    try {
+      const result = await api.mvSkills();
+      setSkills(result.skills);
+    } catch {
+      // The picker is optional; generation still works with the bundled guide.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSkills();
+  }, [refreshSkills]);
 
   // A project hash always wins over the restored step (`#/generate/mv` shows the
   // step kept in the store, e.g. the storyboard draft or the in-flight
@@ -296,6 +333,97 @@ export function MvPage({
       }));
     } catch (err) {
       setError(errorText(err));
+    }
+  };
+
+  const applyTrimmedAudio = async (path: string) => {
+    setError("");
+    try {
+      const probed = await api.probeAssets([path]);
+      const asset = probed.assets[0];
+      if (!asset || asset.kind !== "audio") {
+        setError("裁剪结果不是可用的音频文件");
+        return;
+      }
+      // A trimmed song is shorter, so a storyboard generated from the old
+      // duration would render against the wrong timeline: drop it instead.
+      if (draft) {
+        clearDraft();
+        toast.info("已清空原分镜", "音频时长变了，请重新点“生成分镜”");
+      }
+      setAudioProbe(asset);
+      setInputs((current) => ({
+        ...current,
+        audioPath: path,
+        durationS: asset.durationS ?? 0,
+      }));
+      toast.success("已替换为裁剪后的音频", `${
+        asset.durationS ? `${asset.durationS.toFixed(2)} 秒 · ` : ""
+      }${asset.name}`);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  /**
+   * Fill the lyrics field with a timed SRT, two ways:
+   * ``extract`` transcribes the song with ASR + forced aligner (wrong words on
+   * heavy mixes); ``align`` aligns the lyrics the user already pasted
+   * (``--task align``), which almost never mishears a word.  Both run as normal
+   * audio jobs, so progress is also visible on the queue page.
+   */
+  const runLyricsJob = async (mode: "extract" | "align") => {
+    if (!inputs.audioPath) {
+      setError("请先选择歌曲音频，再处理歌词时间轴");
+      return;
+    }
+    if (lyricsBusy) return;
+    const pasted = mode === "align" ? inputs.lyrics.trim() : "";
+    if (mode === "align" && !pasted) {
+      setError("请先把歌词文本贴进下面的输入框（每行一句），再点“按我给的歌词对齐时间”");
+      return;
+    }
+    setError("");
+    setLyricsBusy(mode);
+    try {
+      const created = await api.audioAsr({
+        sourcePath: inputs.audioPath,
+        language: lyricsLang,
+        outputFormat: "srt",
+        title:
+          mode === "align"
+            ? `MV 歌词对齐 · ${inputs.songName || audioProbe?.name || "歌曲"}`.trim()
+            : `MV 歌词 · ${inputs.songName || audioProbe?.name || "歌曲"}`.trim(),
+        lyricsText: mode === "align" ? pasted : undefined,
+      });
+      const jobId = created.job.id;
+      let status = created.job.status;
+      const deadline = Date.now() + 45 * 60_000;
+      while (!JOB_FINAL_STATES.has(status)) {
+        if (Date.now() > deadline) throw new Error("歌词处理超时，请到「队列」页查看这个任务");
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        status = (await api.job(jobId)).job.status;
+      }
+      if (status !== "succeeded") {
+        throw new Error(`歌词处理未完成（${STATUS_LABEL[status] || status}）`);
+      }
+      const srt = (await api.audioFileText(jobId, "transcript.srt")).replace(/^\uFEFF/, "").trim();
+      if (!srt.includes("-->")) throw new Error("对齐结果没有时间轴，请确认音频里有这段人声");
+      // Lyrics drive the shot dialogue, so an existing storyboard is stale.
+      if (draft) {
+        clearDraft();
+        toast.info("已清空原分镜", "歌词变了，请重新点“生成分镜”");
+      }
+      setInputs((current) => ({ ...current, lyrics: srt }));
+      if (mode === "align") {
+        toast.success("已按你给的歌词对齐时间", `${srt.split(/\n\s*\n/).length} 行 · 建议抽查首尾两句`);
+      } else {
+        toast.success("已填入时间轴歌词", `${srt.split(/\n\s*\n/).length} 段 · 请核对易错字与断句`);
+      }
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLyricsBusy(null);
     }
   };
 
@@ -562,7 +690,18 @@ export function MvPage({
     return !touchedShots.has(`shot_${match[1]}`);
   });
   const headerIssues = editedIssues;
-  const headerWarnings = [...baselineWarnings, ...editedWarnings];
+  // Collapse identical lines: per-shot warnings repeat the same sentence, so the
+  // header shows one line with a count instead of N copies.
+  const headerWarnings = (() => {
+    const groups = new Map<string, { code: string; message: string; field: string; count: number }>();
+    for (const item of [...baselineWarnings, ...editedWarnings]) {
+      const key = `${item.code}|${item.message}`;
+      const existing = groups.get(key);
+      if (existing) existing.count += 1;
+      else groups.set(key, { code: item.code, message: item.message, field: item.field, count: 1 });
+    }
+    return [...groups.values()];
+  })();
   const draftSingerShots = draft
     ? Object.entries(draft.storyboard)
         .filter(([, shot]) => usesSingerImage(shot.prompt))
@@ -695,8 +834,28 @@ export function MvPage({
                   <Button variant="secondary" onClick={() => void pickAudio()}>
                     选择音频
                   </Button>
+                  {inputs.audioPath && (
+                    <Button
+                      variant="ghost"
+                      icon={<Scissors size={14} />}
+                      onClick={() => setTrimOpen(true)}
+                    >
+                      裁剪音频
+                    </Button>
+                  )}
                 </div>
+                <MediaFilePreview path={inputs.audioPath} />
               </Field>
+
+              <AudioTrimDialog
+                open={trimOpen}
+                sourcePath={inputs.audioPath}
+                preserveQuality
+                onClose={() => setTrimOpen(false)}
+                onTrimmed={(path) => {
+                  void applyTrimmedAudio(path);
+                }}
+              />
 
               <Field
                 label="歌手形象参考图（必填）"
@@ -749,16 +908,100 @@ export function MvPage({
               </Field>
 
               <Field
-                label="歌词（选填）"
-                hint="SRT 格式带时间轴的歌词文本。留空时按纯音乐/表演镜头处理，歌手出镜但不做口型同步。"
+                label="分镜规范"
+                hint="内置规范始终生效；选中自定义规范后叠加在其后，冲突时以自定义为准。"
               >
+                <div className="row gap-2">
+                  <Select
+                    value={inputs.skillId || ""}
+                    onChange={(event) =>
+                      setInputs((current) => ({ ...current, skillId: event.target.value }))
+                    }
+                    style={{ flex: 1 }}
+                  >
+                    <option value="">仅使用内置规范（h3-mv-spec-v2）</option>
+                    {skills
+                      .filter((item) => !item.builtin)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.title}
+                        </option>
+                      ))}
+                  </Select>
+                  <Button
+                    variant="secondary"
+                    icon={<SlidersHorizontal size={14} />}
+                    onClick={() => setSkillDialogOpen(true)}
+                  >
+                    管理
+                  </Button>
+                </div>
+              </Field>
+
+              <Field
+                label="歌词（选填）"
+                hint="两种填法：点「从音频自动提取」由模型识别歌词并对齐；已贴好歌词（每行一句，或直接粘 SRT）时点「按我给的歌词对齐时间」，只算时间轴不改字。留空时按纯音乐/表演镜头处理。"
+              >
+                <div className="row gap-2" style={{ marginBottom: 8, flexWrap: "wrap" }}>
+                  <Select
+                    value={lyricsLang}
+                    onChange={(event) => setLyricsLang(event.target.value)}
+                    disabled={lyricsBusy !== null}
+                    style={{ maxWidth: 132 }}
+                  >
+                    {LYRICS_LANGS.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button
+                    variant="secondary"
+                    icon={
+                      lyricsBusy === "extract" ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : (
+                        <Mic size={14} />
+                      )
+                    }
+                    disabled={!inputs.audioPath || lyricsBusy !== null}
+                    onClick={() => void runLyricsJob("extract")}
+                  >
+                    {lyricsBusy === "extract" ? "正在识别…" : "从音频自动提取"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    icon={
+                      lyricsBusy === "align" ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : (
+                        <AlignHorizontalSpaceAround size={14} />
+                      )
+                    }
+                    disabled={!inputs.audioPath || lyricsBusy !== null}
+                    onClick={() => void runLyricsJob("align")}
+                  >
+                    {lyricsBusy === "align" ? "正在对齐…" : "按我给的歌词对齐时间"}
+                  </Button>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {!inputs.audioPath
+                      ? "先选歌曲音频"
+                      : "自动提取＝识别＋对齐（重伴奏易错字）；已贴好歌词时用右侧对齐，词几乎不会错"}
+                  </span>
+                </div>
                 <textarea
                   className="input textarea"
                   rows={10}
                   value={inputs.lyrics}
                   onChange={(event) => setInputs((current) => ({ ...current, lyrics: event.target.value }))}
-                  placeholder={"1\n00:00:14,990 --> 00:00:22,530\n第一句歌词\n\n2\n00:00:22,530 --> 00:00:28,530\n第二句歌词"}
+                  placeholder={
+                    "把歌词贴进来（每行一句），点“按我给的歌词对齐时间”即可生成时间轴：\n第一句歌词\n第二句歌词\n\n也可以直接粘贴现成 SRT：\n1\n00:00:14,990 --> 00:00:22,530\n第一句歌词"
+                  }
                 />
+                <span className="muted" style={{ fontSize: 12 }}>
+                  两件事分开看：<b>歌词文字</b>改不改（对齐模式只算时间轴、不改字，自动提取才会改字）；
+                  <b>行数</b>要和音频长度匹配，多出来的行会被压到结尾几秒。
+                </span>
               </Field>
 
               {llm && !llm.vision.ready && (
@@ -840,7 +1083,10 @@ export function MvPage({
               <InlineAlert tone="warn" title="校验提示">
                 <ul style={{ margin: 0, paddingLeft: 18 }}>
                   {headerWarnings.slice(0, 5).map((item, index) => (
-                    <li key={`${item.code}-${item.field}-${index}`}>{item.message}</li>
+                    <li key={`${item.code}-${item.field}-${index}`}>
+                      {item.message}
+                      {item.count > 1 ? `（${item.count} 处）` : ""}
+                    </li>
                   ))}
                 </ul>
               </InlineAlert>
@@ -1192,6 +1438,10 @@ export function MvPage({
                       固定：euler / 8 步 / SelfLift {selfLiftEnabled ? "5+3 / 2×" : "已禁用"} /{" "}
                       {project.render.quantDit}
                     </div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      分镜之间自动做约 0.5 秒交叉叠化（尾帧多渲 12 帧），成片总长仍等于歌曲长度；
+                      旧项目没有尾帧记录时保持硬切。
+                    </div>
                     {canEditSettings ? (
                       <Button
                         variant="secondary"
@@ -1333,6 +1583,15 @@ export function MvPage({
           onOpenAssets={() => onNavigate("#/assets")}
         />
       )}
+
+      <MvSkillDialog
+        open={skillDialogOpen}
+        onOpenChange={setSkillDialogOpen}
+        skills={skills}
+        selectedId={inputs.skillId || ""}
+        onChanged={refreshSkills}
+        onSelect={(id) => setInputs((current) => ({ ...current, skillId: id }))}
+      />
 
       <ConfirmDialog
         open={confirm === "reset"}

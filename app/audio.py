@@ -27,6 +27,12 @@ AUDIO_MODEL_DIR = "audio_models"
 TTS_MODEL_DIR = "tts"
 ASR_MODEL_DIR = "Qwen3-ASR-1.7B-GGUF"
 ALIGNER_MODEL_DIR = "Qwen3-ForcedAligner-0.6B-GGUF"
+# The forced aligner embeds its own family id; passing ``qwen3_asr`` makes
+# audio.cpp reject the checkpoint before it even loads.
+ALIGNER_FAMILY = "qwen3_forced_aligner"
+# Guard rails for pasted lyrics: a whole song fits comfortably, a novel does not.
+MAX_LYRIC_CHARS = 12_000
+MAX_LYRIC_LINES = 400
 DEFAULT_CLONE_MODEL_DIR = "IndexTTS2.5-GGUF"
 
 # VoxCPM2's AudioVAE encoder always sees 16 kHz reference audio and reserves a
@@ -869,6 +875,141 @@ def build_asr_argv(
     return argv
 
 
+def build_align_argv(
+    *,
+    exe: Path,
+    aligner_dir: Path,
+    audio_path: Path,
+    text: str,
+    text_out: Path,
+    words_out: Path,
+    language: str,
+    backend: str,
+) -> list[str]:
+    """Align known lyrics to the audio with the forced aligner.
+
+    ``--task align`` needs the aligner checkpoint (its own family), the exact
+    transcript, and a concrete language: unlike ASR it never auto-detects.
+    """
+    lang = str(language or "").strip().lower()
+    if not lang or lang == "auto":
+        raise AudioError(
+            "歌词对齐需要明确的语言（不能自动检测）",
+            "AUDIO_ALIGN_LANGUAGE_REQUIRED",
+        )
+    backend = str(backend or "cpu").strip().lower()
+    return [
+        str(exe),
+        "--task",
+        "align",
+        "--family",
+        ALIGNER_FAMILY,
+        "--model",
+        str(aligner_dir),
+        "--backend",
+        backend,
+        "--language",
+        lang,
+        "--audio",
+        str(audio_path),
+        "--text",
+        text,
+        "--text-out",
+        str(text_out),
+        "--words-out",
+        str(words_out),
+    ]
+
+
+def lyric_lines(text: str) -> list[str]:
+    """Return just the lyric rows of a pasted block.
+
+    Users paste either plain lyrics or an existing SRT; index rows, timeline
+    rows and leading ``[00:12.480]`` prefixes are dropped so the alignment text
+    is the words only.
+    """
+    rows: list[str] = []
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.strip().lstrip("\ufeff")
+        if not line or line.isdigit() or "-->" in line:
+            continue
+        line = re.sub(r"^\[?\d{1,3}:\d{2}(?:[.,]\d{1,3})?\]?\s*", "", line).strip()
+        if line:
+            rows.append(line)
+    return rows
+
+
+def _line_units(line: str) -> int:
+    """Number of aligned tokens a lyric line is expected to produce.
+
+    CJK text aligns per character; latin text aligns per word.  Punctuation is
+    dropped by the aligner in both cases.
+    """
+    if _CJK_RE.search(line):
+        return len(
+            re.sub(r"[^0-9A-Za-z\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]", "", line)
+        )
+    return len(re.findall(r"[A-Za-z0-9']+", line))
+
+
+def align_srt(text: str, words: Iterable[Word]) -> tuple[str, bool]:
+    """Build one SRT cue per lyric line from forced-alignment words.
+
+    Returns ``(srt, exact)``.  ``exact`` is False when the aligned token count
+    differs from the lyric characters (the aligner dropped or merged some), in
+    which case the lines are spread proportionally over the aligned span so the
+    result is still usable.
+    """
+    lines = lyric_lines(text)
+    items = [word for word in words if word.text.strip()]
+    if not lines or not items:
+        raise AudioError("歌词或对齐结果为空，无法生成 SRT", "AUDIO_WORDS_EMPTY")
+    counts = [_line_units(line) for line in lines]
+    total_units = sum(counts)
+    if total_units <= 0:
+        raise AudioError("歌词里没有可对齐的文字", "AUDIO_LYRICS_EMPTY")
+
+    spans: list[tuple[float, float]] = []
+    exact = total_units == len(items)
+    if exact:
+        cursor = 0
+        for count in counts:
+            chunk = items[cursor : cursor + count]
+            cursor += count
+            spans.append((chunk[0].start, max(chunk[-1].end, chunk[0].start + 0.2)))
+    else:
+        span_start = items[0].start
+        span_end = max(items[-1].end, span_start + 0.2)
+        duration = span_end - span_start
+        cursor = 0
+        consumed = 0
+        for count in counts:
+            start = span_start + duration * (consumed / total_units)
+            consumed += count
+            end = span_start + duration * (consumed / total_units)
+            spans.append((start, max(end, start + 0.2)))
+
+    blocks: list[str] = []
+    index = 0
+    for line, (start, end) in zip(lines, spans):
+        body = _wrap_cue(line)
+        if not body:
+            continue
+        index += 1
+        blocks.append(f"{index}\n{_timestamp(start)} --> {_timestamp(end)}\n{body}\n")
+    if not blocks:
+        raise AudioError("对齐后没有可用的字幕行", "AUDIO_WORDS_EMPTY")
+    return "\n".join(blocks), exact
+
+
+def align_srt_from_file(path: Path, text: str) -> tuple[str, bool]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise AudioError("无法读取词级时间戳", "AUDIO_WORDS_INVALID", str(exc)) from exc
+    return align_srt(text, parse_words(data))
+
+
 def build_clone_argv(
     *,
     exe: Path,
@@ -1074,11 +1215,16 @@ def trim_audio(
     *,
     ffprobe: str | None = None,
     timeout: float = 600.0,
+    preserve: bool = False,
 ) -> Path:
-    """Cut the ``[start, end)`` slice out of an audio/video source to 16 kHz mono WAV.
+    """Cut the ``[start, end)`` slice out of an audio/video source to WAV.
 
     The slice is clamped to the real media duration when ffprobe reports it;
     an invalid interval raises :class:`AudioError` before ffmpeg is invoked.
+
+    ``preserve`` keeps the source sample rate and channel layout instead of
+    forcing the 16 kHz mono speech format. MV reuses a trimmed song as the
+    rendered soundtrack, and a mono 16 kHz copy of music sounds degraded.
     """
     duration = source_duration(ffprobe, source)
     if duration is not None:
@@ -1089,30 +1235,24 @@ def trim_audio(
         raise AudioError("裁剪片段太短", "AUDIO_TRIM_RANGE", "选区至少需要约 0.05 秒")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    code, output = run_capture(
-        [
-            str(ffmpeg),
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            f"{start:.3f}",
-            "-to",
-            f"{end:.3f}",
-            "-i",
-            str(source),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            str(destination),
-        ],
-        timeout=timeout,
-    )
+    argv = [
+        str(ffmpeg),
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{start:.3f}",
+        "-to",
+        f"{end:.3f}",
+        "-i",
+        str(source),
+        "-vn",
+    ]
+    if not preserve:
+        argv += ["-ac", "1", "-ar", "16000"]
+    argv += ["-c:a", "pcm_s16le", str(destination)]
+    code, output = run_capture(argv, timeout=timeout)
     if code != 0 or not destination.is_file() or destination.stat().st_size == 0:
         raise AudioError(
             "裁剪音频失败",

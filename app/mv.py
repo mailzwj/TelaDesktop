@@ -53,6 +53,13 @@ SHOT_STATUSES = {
 }
 PROJECT_STATUSES = {"confirmed", "rendering", "stopped", "done", "failed"}
 
+# Cross-dissolve the concatenator applies at every cut.  Each outgoing shot is
+# rendered with this much extra tail, so the dissolve never shifts the lyric
+# timeline; the final film still lasts exactly the sum of the shot durations.
+TRANSITION_MAX_FRAMES = 12
+# Leave the engine's 15 s shot ceiling a little room for the dissolve tail.
+TRANSITION_MAX_SHOT_SECONDS = 14.5
+
 DEFAULT_RENDER: dict[str, Any] = {
     "checkpoint": "",
     "quantDit": "int8",
@@ -100,13 +107,17 @@ def new_mv_id() -> str:
     return f"mv-{stamp}-{int(now * 1000) % 1000:03d}-{seq % 1000:03d}"
 
 
-def shot_frames(duration_s: float) -> tuple[int, int]:
+def shot_frames(duration_s: float, extra_s: float = 0.0) -> tuple[int, int]:
     """Return ``(generation_frames, keep_frames)`` for one shot.
 
     ``duration < 14`` generates ``floor(duration) + 1`` seconds; longer shots
     cap at 15 seconds.  The generation length is then rounded up onto the H3
     ``5 + 17k`` grid.  The kept length is the literal requirement:
     ``ceil(duration * 24)`` frames.
+
+    ``extra_s`` appends a tail: the concatenator cross-dissolves the tail of the
+    outgoing shot into the next one, so the kept clip is longer than the shot's
+    nominal duration while the final timeline stays exactly on the song.
     """
     try:
         duration = float(duration_s)
@@ -116,13 +127,41 @@ def shot_frames(duration_s: float) -> tuple[int, int]:
         raise MvError("分镜时长必须大于 0", "MV_SHOT_DURATION_INVALID")
     if duration > 15.0 + 1e-6:
         raise MvError(f"分镜时长 {duration:.3f}s 超过 15s 上限", "MV_SHOT_TOO_LONG")
-    generate_seconds = math.floor(duration) + 1 if duration < 14 else 15
+    try:
+        extra = max(0.0, float(extra_s or 0.0))
+    except (TypeError, ValueError, OverflowError):
+        extra = 0.0
+    total = duration + extra
+    generate_seconds = math.floor(total) + 1 if total < 14 else 15
     generation = frames_for_duration(generate_seconds)
-    keep = int(math.ceil(duration * FRAMES_PER_SECOND - 1e-9))
+    keep = int(math.ceil(total * FRAMES_PER_SECOND - 1e-9))
     if generation < keep:
         base = max(5, keep)
         generation = base + (5 - base % 17) % 17
     return generation, keep
+
+
+def transition_frames(duration_a: float, duration_b: float) -> int:
+    """Overlap frames for the cut after a shot.
+
+    The concatenator cross-dissolves this many frames, taking them from the
+    outgoing shot's tail, so each shot's lyric timing never moves.  The overlap
+    stays under a quarter of both neighbours and inside the 15 s shot ceiling;
+    ``0`` means that cut stays a plain hard cut.
+    """
+    a = float(duration_a or 0.0)
+    b = float(duration_b or 0.0)
+    if a <= 0 or b <= 0:
+        return 0
+    room = TRANSITION_MAX_SHOT_SECONDS - a
+    if room < 0.2:
+        return 0
+    frames = min(
+        TRANSITION_MAX_FRAMES,
+        int(min(a, b) * FRAMES_PER_SECOND / 4.0),
+        int(room * FRAMES_PER_SECOND),
+    )
+    return max(0, frames)
 
 
 def shots_from_storyboard(storyboard: Any) -> list[dict[str, Any]]:
@@ -145,6 +184,7 @@ def shots_from_storyboard(storyboard: Any) -> list[dict[str, Any]]:
         )
     shots: list[dict[str, Any]] = []
     previous_end: int | None = None
+    parsed: list[tuple[int, int, int, str]] = []
     for index, (number, value) in enumerate(entries, start=1):
         start = parse_time_ms(value.get("start_time"))
         end = parse_time_ms(value.get("end_time"))
@@ -154,8 +194,18 @@ def shots_from_storyboard(storyboard: Any) -> list[dict[str, Any]]:
             raise MvError("首个分镜必须从 00:00.000 开始", "MV_STORYBOARD_INVALID")
         if previous_end is not None and start != previous_end:
             raise MvError(f"第 {number} 镜与上一镜不连续", "MV_STORYBOARD_INVALID")
-        duration = (end - start) / 1000.0
-        generation, keep = shot_frames(duration)
+        previous_end = end
+        parsed.append((number, start, end, str(value.get("prompt") or "")))
+    durations = [(end - start) / 1000.0 for _number, start, end, _prompt in parsed]
+    # The cut after shot i uses an overlap carved out of shot i's own tail.
+    transitions = [
+        transition_frames(durations[i], durations[i + 1]) if i + 1 < len(durations) else 0
+        for i in range(len(durations))
+    ]
+    for index, (number, start, end, prompt) in enumerate(parsed):
+        duration = durations[index]
+        overlap = transitions[index]
+        generation, keep = shot_frames(duration, extra_s=overlap / FRAMES_PER_SECOND)
         shots.append(
             {
                 "index": number,
@@ -164,7 +214,9 @@ def shots_from_storyboard(storyboard: Any) -> list[dict[str, Any]]:
                 "durationS": round(duration, 3),
                 "genFrames": generation,
                 "keepFrames": keep,
-                "prompt": str(value.get("prompt") or ""),
+                "nominalFrames": int(math.ceil(duration * FRAMES_PER_SECOND - 1e-9)),
+                "transFrames": overlap,
+                "prompt": str(prompt),
                 "status": "pending",
                 "jobId": "",
                 "audioPath": "",
@@ -176,7 +228,6 @@ def shots_from_storyboard(storyboard: Any) -> list[dict[str, Any]]:
                 "finishedAt": "",
             }
         )
-        previous_end = end
     return shots
 
 

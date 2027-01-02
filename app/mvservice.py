@@ -386,7 +386,21 @@ class MvService:
             raise MvError("有分镜视频缺失，无法合成", "MV_MERGE_SHOT_MISSING")
         concat_path = concat_dir / "concat.mp4"
         final_path = output_dir / "mv.mp4"
-        mvmedia.concat_shots(self._ffmpeg(), shot_paths, concat_path)
+        # Automatic cross-dissolves: only projects whose shots were rendered with
+        # the extra dissolve tail carry ``transFrames``.  Older projects have no
+        # tail material, so they keep the plain hard-cut concat.
+        durations: list[float] | None = None
+        overlaps: list[int] | None = None
+        if all(isinstance(shot.get("transFrames"), int) for shot in shots):
+            durations = [float(shot.get("durationS") or 0.0) for shot in shots]
+            overlaps = [int(shot.get("transFrames") or 0) for shot in shots[:-1]]
+        mvmedia.concat_shots(
+            self._ffmpeg(),
+            shot_paths,
+            concat_path,
+            durations=durations,
+            overlaps=overlaps,
+        )
         mvmedia.mux_full_audio(
             self._ffmpeg(),
             concat_path,
@@ -400,6 +414,7 @@ class MvService:
             "concatPath": str(concat_path),
             "videoDurationS": mvmedia.probe_duration(ffprobe, final_path) or 0,
             "audioDurationS": float((project.get("inputs") or {}).get("durationS") or 0),
+            "transitions": overlaps or [],
             "error": "",
         }
         project["status"] = "done"

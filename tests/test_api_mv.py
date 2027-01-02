@@ -26,6 +26,7 @@ def _prompt() -> str:
         "summary:\n[audio reuse] A performance.\n"
         "retention_analysis:\n<Audio 1>: fully_copy.\n"
         "detailed_description:\n[Shot 1] The singer performs.\n"
+        "<Subject 1> (S1) sings on camera, lips opening and shaping every syllable in sync with <Audio 1>.\n"
         "<d>[Chinese] 测试歌词</d>\n"
         'Song title "测试歌名" and singer credit "网络歌手".\n'
         "overall_soundscape:\nFrom <Audio 1>.\n"

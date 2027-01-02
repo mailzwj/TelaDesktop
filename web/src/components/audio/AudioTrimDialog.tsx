@@ -18,19 +18,25 @@ function fmtTime(t: number): string {
 /**
  * Waveform cutter for a chosen audio file. Decodes the source in the browser,
  * lets the user drag a selection, audition just the slice, and then asks the
- * backend to ffmpeg-cut it into a 16 kHz mono WAV under the data root. The
- * trimmed clip path is handed back to the parent form.
+ * backend to ffmpeg-cut it into a WAV under the data root. The trimmed clip
+ * path is handed back to the parent form.
+ *
+ * ``preserveQuality`` keeps the source sample rate and channels; callers that
+ * feed a rendered soundtrack (MV) pass it so the song is not downsampled to the
+ * 16 kHz mono speech format.
  */
 export function AudioTrimDialog({
   open,
   sourcePath,
   onClose,
   onTrimmed,
+  preserveQuality = false,
 }: {
   open: boolean;
   sourcePath: string;
   onClose: () => void;
   onTrimmed: (path: string) => void;
+  preserveQuality?: boolean;
 }) {
   const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
   const [loading, setLoading] = useState(false);
@@ -260,6 +266,7 @@ export function AudioTrimDialog({
         sourcePath,
         startSec: sel[0],
         endSec: sel[1],
+        preserveQuality,
       });
       onTrimmed(result.path);
       onClose();

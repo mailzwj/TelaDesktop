@@ -391,9 +391,9 @@ RefMod（`app/refmods.py` 的 `RefModError`，由 `refmod_error_handler` 统一�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/audio/status` | audio.cpp 依赖（浅探测，60 秒缓存；不启动 CUDA）、音频模型状态（`models.clones` 列出全部音色克隆模型）、`renderBusy` / `serveRunning` |
-| POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto` |
+| POST | `/api/audio/asr` | `{ sourcePath, language, outputFormat: "text" \| "srt", title?, lyricsText? }` → `{ job }`；音频或视频（视频先由 FFmpeg 抽取 16 kHz 单声道 WAV），SRT 需要 `Qwen3-ForcedAligner-0.6B-GGUF` 且语言不能是 `auto`。`lyricsText` 非空时切换为**歌词强制对齐**（`--task align` + `--text`，family 固定 `qwen3_forced_aligner`）：语言必填（`AUDIO_ALIGN_LANGUAGE_REQUIRED`）、需要对齐模型（`AUDIO_ALIGNER_MISSING`）、行数上限 400 行 / 12 000 字（`AUDIO_LYRICS_TOO_LONG`），输出固定 `transcript.srt`（按用户行逐行给出时间轴，词级时间戳不匹配时按字比例摊到各行，`meta.alignExact` 标记是否逐字命中）；粘贴的 SRT 行号与时间轴行会被自动剔除 |
 | POST | `/api/audio/clone` | `{ referencePath, referenceText? ≤ 1000 字, text ≤ 1000 字, language, title?, seed?, model?, emoText? ≤ 200 字, emoVector?[8], emoAlpha?, useRandom?, durationFactor?, instruct? ≤ 200 字, stylePrefix? ≤ 100 字 }` → `{ job }`；`referenceText` 是参考音频里说的文字，存在时通过 `--reference-text` 交给模型（F5-TTS / Qwen3 TTS / CosyVoice3 会使用，IndexTTS2 忽略）；`model` 是 `audio_models/tts` 下的模型目录名（省略时用默认模型，优先 `IndexTTS2.5-GGUF`）。情感/风格参数按家族差异化下发：IndexTTS2 走情感参数（`emoText` 情感描述、`emoVector` 八维向量 `[happy, angry, sad, afraid, disgusted, melancholic, surprised, calm]` 各维度 0–1 且**各维度之和 ≤ 1.0**、全 0 视为未设置、`emoText` 与 `emoVector` **互斥**（同时非空返回 `AUDIO_EMO_SOURCE_CONFLICT`）、`emoAlpha` 情感强度 0.0–1.0、`useRandom` 情绪随机性、`durationFactor` 语速 0.5–2.0，仅在模型 `options.request` 声明对应 option 时下发，且 `emoAlpha=1.0` / `durationFactor=1.0` 这两个引擎默认值不额外下发）；CosyVoice3 走 `instruct` 自然语言指令（后端补 `<|endofprompt|>` 结束符，切换 `template_name=instruct`；仅非空指令才下发，空指令不会切模板）；VoxCPM2 走 `stylePrefix` 风格前缀（作为括号前缀拼到朗读文本开头）；参考音频统一转 WAV 后由所选 TTS 模型合成 |
-| POST | `/api/audio/trim` | `{ sourcePath, startSec, endSec }` → `{ path, name, durationS, sizeBytes }`：用 FFmpeg 切出源媒体的 `[startSec, endSec)` 片段（区间按 ffprobe 时长夹取，非法区间 / 不足 0.05 秒返回 `AUDIO_TRIM_RANGE`，FFmpeg 失败返回 `AUDIO_TRIM_FAILED`）。按扩展名分流：视频源重编码为 H.264 + AAC 的 MP4（`yuv420p`、`+faststart`，奇数宽高会先向下取偶；源无音轨则输出也无音轨），音频源转 16 kHz 单声道 WAV。产物写入 `{TELA_DATA}/audio/trim/clip-<时间戳>.{mp4,wav}`（`{TELA_DATA}` 即数据根目录），由前端的「裁剪音频 / 裁剪视频」对话框（`AudioTrimDialog` / `VideoTrimDialog`）调用；需要 FFmpeg（缺失 `AUDIO_FFMPEG_MISSING`），`tela serve` 运行中拒绝（`AUDIO_SERVE_BUSY`）。该端点不创建任务，只返回裁好的文件路径，由页面回填到输入槽位 |
+| POST | `/api/audio/trim` | `{ sourcePath, startSec, endSec, preserveQuality? }` → `{ path, name, durationS, sizeBytes }`：用 FFmpeg 切出源媒体的 `[startSec, endSec)` 片段（区间按 ffprobe 时长夹取，非法区间 / 不足 0.05 秒返回 `AUDIO_TRIM_RANGE`，FFmpeg 失败返回 `AUDIO_TRIM_FAILED`）。按扩展名分流：视频源重编码为 H.264 + AAC 的 MP4（`yuv420p`、`+faststart`，奇数宽高会先向下取偶；源无音轨则输出也无音轨），音频源默认转 16 kHz 单声道 WAV；`preserveQuality: true` 时保留源采样率与声道（WAV / `pcm_s16le`），供 MV 这类要拿裁剪结果当配乐的场景使用。产物写入 `{TELA_DATA}/audio/trim/clip-<时间戳>.{mp4,wav}`（`{TELA_DATA}` 即数据根目录），由前端的「裁剪音频 / 裁剪视频」对话框（`AudioTrimDialog` / `VideoTrimDialog`）调用；需要 FFmpeg（缺失 `AUDIO_FFMPEG_MISSING`），`tela serve` 运行中拒绝（`AUDIO_SERVE_BUSY`）。该端点不创建任务，只返回裁好的文件路径，由页面回填到输入槽位 |
 | GET | `/api/audio/jobs/{job_id}/files/{name}` | 读取本任务产物：`source.wav` / `reference.wav` / `transcript.txt` / `transcript.srt` / `output.wav` / `meta.json`；仅允许白名单文件名，未知任务或非音频任务 404 |
 | POST | `/api/audio/jobs/{job_id}/save` | `{ name, path }`：把指定产物复制到用户通过原生保存对话框选择的位置（WebView2 不触发 `<a download>`）；缺扩展名时补上产物扩展名，返回 `{ ok, path, sizeBytes }` |
 
@@ -1004,7 +1004,7 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | --- | --- | --- |
 | GET | `/api/mv/options` | 可用的 Ref2VA 基础模型（每项含引擎可直接使用的 `value`、`external`、`quant` / `precision` / `ditLayout` / `experimental`）、`defaultCheckpoint`（同样是 `value`）、比例与分辨率候选、以及每个比例×分辨率的实际 `dimensions`（`width` / `height`） |
 | POST | `/api/mv/storyboard` | `{ audioPath, imagePath, songName, singerName, style, lyrics }` → 图像输入 + 技能 + JSON 契约；返回 `{ storyboard, warnings, meta, durationS, shotCount, singerImage }`，`singerImage` 记录参考图 `name` / `sent` / `bytes` / `mime` 与实际引用 `<Picture 1>` 的 `referencedShots`；**不落盘** |
-| POST | `/api/mv/prompt/validate` | `{ prompt, shotIndex, songName, singerName, lyrics }`：校验单条提示词的六段式、`<Audio 1>`、首镜歌名/歌手名；返回 `{ issues, warnings }`，供编辑框失焦时调用 |
+| POST | `/api/mv/prompt/validate` | `{ prompt, shotIndex, songName, singerName, lyrics }`：校验单条提示词的六段式与 `<Audio 1>`（`songName` / `singerName` 保留兼容，是否出现画面文字由所选规范决定）；返回 `{ issues, warnings }`，供编辑框失焦时调用 |
 | POST | `/api/mv/storyboard/cancel` | 取消正在生成的分镜请求 |
 | GET | `/api/mv/projects` | `{ projects }`：最近项目摘要（歌名 / 歌手 / 状态 / 完成镜数 / 更新时间） |
 | POST | `/api/mv/projects` | `{ inputs, storyboard, render }`：确认分镜并持久化；`inputs.durationS` 必须由 `/api/media/probe` 探测后传入 |
@@ -1016,8 +1016,15 @@ MV 项目的元数据与中间产物保存在 `<data_root>/mv/<projectId>/`：`p
 | POST | `/api/mv/projects/{id}/stop` | 取消当前镜并停止后续提交；已完成镜头保留 |
 | POST | `/api/mv/projects/{id}/merge` | 重新拼接并替换完整音轨；要求所有镜头 `succeeded` |
 | POST | `/api/mv/projects/{id}/reset-render` | 清空分镜视频与成片、保留分镜 JSON，解锁参数 |
+| GET | `/api/mv/skills` | `{ skills }`：分镜规范清单，内置 `builtin:h3-mv-spec-v2` 恒排首位（`builtin: true`、`sizeBytes: 0`），其后是 `config/mvskills/*.md` 按更新时间倒序；列表不含正文 |
+| GET | `/api/mv/skills/{skill_id}` | `{ skill }`：含 `text` 正文；内置项的 `text` 为空串（内置正文由打包资源提供，不重复注入） |
+| POST | `/api/mv/skills` | `{ id?, title, description?, text }`：`id` 为空时新建（标题派生文件名，重名自动加 `-2`），带 `id` 时覆盖；正文上限 64 KiB。标题与说明写入同目录 `<id>.json` 旁车文件（正文的 H1 同步为最新标题），删除时一并清理 |
+| DELETE | `/api/mv/skills/{skill_id}` | 删除自定义规范；内置项返回 `MV_SKILL_BUILTIN_READONLY` |
+| POST | `/api/mv/skills/import` | `{ path }`：导入 `.md` / `.markdown` / `.txt`，取首个 Markdown 标题作为名称，UTF-8 读取 |
 
 分镜规则：
+
+- `/api/mv/storyboard` 可带 `skillId`：选中自定义规范时，其正文叠加在内置 `h3-mv-spec-v2` 之后、Ref2VA 参考与 JSON 契约之前（冲突以自定义为准，JSON 契约始终优先）；返回的 `meta.skill` 记录 `builtin` / `extra` / `extraChars`。
 
 - `duration < 14` 时生成 `floor(duration) + 1` 秒，`duration >= 14` 时按 15 秒；生成帧数吸附到
   `5 + 17k`，最终只保留 `ceil(duration * 24)` 帧并加上该时间段的原音频。

@@ -48,6 +48,9 @@ import type {
   MvPromptValidateRequest,
   MvPromptValidation,
   MvRenderSettings,
+  MvSkill,
+  MvSkillRequest,
+  MvSkillSummary,
   MvStoryboardRequest,
   MvStoryboardResponse,
   Preset,
@@ -221,6 +224,9 @@ export const api = {
     request<AudioTrimResult>("/api/audio/trim", { method: "POST", body: JSON.stringify(payload) }),
   audioFileUrl: (jobId: string, name: string) =>
     `/api/audio/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`,
+  /** Raw text of one audio product (transcript.txt / transcript.srt). */
+  audioFileText: (jobId: string, name: string) =>
+    request<string>(`/api/audio/jobs/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`),
   saveAudioFile: (jobId: string, name: string, path: string) =>
     request<{ ok: boolean; path: string; sizeBytes: number }>(
       `/api/audio/jobs/${encodeURIComponent(jobId)}/save`,
@@ -294,6 +300,23 @@ export const api = {
     }),
   mvCancelStoryboard: () =>
     request<{ cancelled: boolean }>("/api/mv/storyboard/cancel", { method: "POST" }),
+  mvSkills: () => request<{ skills: MvSkillSummary[] }>("/api/mv/skills"),
+  mvSkill: (id: string) =>
+    request<{ skill: MvSkill }>(`/api/mv/skills/${encodeURIComponent(id)}`),
+  mvSkillSave: (payload: MvSkillRequest) =>
+    request<{ skill: MvSkill }>("/api/mv/skills", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  mvSkillDelete: (id: string) =>
+    request<{ deleted: boolean }>(`/api/mv/skills/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  mvSkillImport: (path: string) =>
+    request<{ skill: MvSkill }>("/api/mv/skills/import", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
   mvValidatePrompt: (payload: MvPromptValidateRequest) =>
     request<MvPromptValidation>("/api/mv/prompt/validate", {
       method: "POST",

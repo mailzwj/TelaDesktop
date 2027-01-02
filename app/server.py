@@ -117,6 +117,7 @@ from .presets import PresetError, PresetStore
 from .preview import find_taeh3
 from .prompts import PromptService
 from .promptlib import PromptLibrary, PromptLibraryError
+from .mvskills import MvSkillError, MvSkillStore
 from .queueio import export_jobs, plan_import
 from .refmods import (
     RefModError,
@@ -202,6 +203,9 @@ class AudioAsrPayload(BaseModel):
     language: str = "auto"
     outputFormat: str = "text"
     title: str = ""
+    # Known lyrics: when non-empty the job becomes a forced alignment
+    # (``--task align``) and always returns per-line ``transcript.srt``.
+    lyricsText: str = ""
 
 
 class AudioClonePayload(BaseModel):
@@ -236,6 +240,9 @@ class AudioTrimPayload(BaseModel):
     sourcePath: str = ""
     startSec: float = 0.0
     endSec: float = 0.0
+    # Speech pipelines want 16 kHz mono, but a music track that keeps feeding a
+    # rendered soundtrack must not be resampled: MV trimming sets this to true.
+    preserveQuality: bool = False
 
 
 class CredentialsPayload(BaseModel):
@@ -364,6 +371,18 @@ class MvStoryboardPayload(BaseModel):
     singerName: str = "网络歌手"
     style: str = ""
     lyrics: str = ""
+    skillId: str = ""
+
+
+class MvSkillPayload(BaseModel):
+    id: str | None = None
+    title: str = ""
+    description: str = ""
+    text: str = ""
+
+
+class MvSkillImportPayload(BaseModel):
+    path: str = ""
 
 
 class MvProjectPayload(BaseModel):
@@ -1123,6 +1142,7 @@ class AppContext:
         self.presets = PresetStore(paths.config_dir() / "presets")
         self.prompt_library = PromptLibrary(paths.config_dir() / "prompts")
         self.storyboards = StoryboardStore(paths.config_dir() / "storyboards")
+        self.mv_skills = MvSkillStore(paths.config_dir() / "mvskills")
         self.media = MediaGuard()
         # ``jobs_root`` is injectable so tests can isolate their data directory
         # without relying on process-wide env vars.
@@ -2535,6 +2555,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 language=payload.language,
                 output_format=payload.outputFormat,
                 title=payload.title,
+                lyrics_text=payload.lyricsText,
             )
         )
         return {"job": job}
@@ -2599,6 +2620,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                         start,
                         end,
                         ffprobe=ffprobe,
+                        preserve=bool(payload.preserveQuality),
                     )
                 )
             duration = source_duration(ffprobe, target)
@@ -3409,13 +3431,68 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/mv/storyboard")
     async def mv_storyboard(payload: MvStoryboardPayload) -> dict[str, Any]:
+        skill_id = str(payload.skillId or "").strip()
+        extra_skill = ""
+        extra_name = ""
+        if skill_id:
+            try:
+                extra_skill = ctx.mv_skills.read_text(skill_id)
+                if extra_skill:
+                    extra_name = str(ctx.mv_skills.get(skill_id).get("title") or "")
+            except MvSkillError as exc:
+                raise JobError(exc.message, exc.code) from exc
         return await run_in_threadpool(
             lambda: ctx.prompts.generate_mv_storyboard(
                 payload.model_dump(),
                 ffmpeg=_ffmpeg_for_thumbs(ctx),
                 ffprobe=_ffprobe_for_ctx(ctx),
+                extra_skill=extra_skill,
+                extra_skill_name=extra_name,
             )
         )
+
+    @app.get("/api/mv/skills")
+    async def mv_skills() -> dict[str, Any]:
+        return {"skills": await run_in_threadpool(ctx.mv_skills.list)}
+
+    @app.get("/api/mv/skills/{skill_id}")
+    async def mv_skill_get(skill_id: str) -> dict[str, Any]:
+        try:
+            return {"skill": await run_in_threadpool(ctx.mv_skills.get, skill_id)}
+        except MvSkillError as exc:
+            raise JobError(exc.message, exc.code) from exc
+
+    @app.post("/api/mv/skills")
+    async def mv_skill_save(payload: MvSkillPayload) -> dict[str, Any]:
+        try:
+            return {
+                "skill": await run_in_threadpool(
+                    lambda: ctx.mv_skills.save(
+                        payload.id,
+                        title=payload.title,
+                        text=payload.text,
+                        description=payload.description,
+                    )
+                )
+            }
+        except MvSkillError as exc:
+            raise JobError(exc.message, exc.code) from exc
+
+    @app.delete("/api/mv/skills/{skill_id}")
+    async def mv_skill_delete(skill_id: str) -> dict[str, Any]:
+        try:
+            return {"deleted": await run_in_threadpool(ctx.mv_skills.delete, skill_id)}
+        except MvSkillError as exc:
+            raise JobError(exc.message, exc.code) from exc
+
+    @app.post("/api/mv/skills/import")
+    async def mv_skill_import(payload: MvSkillImportPayload) -> dict[str, Any]:
+        try:
+            return {
+                "skill": await run_in_threadpool(ctx.mv_skills.import_file, payload.path)
+            }
+        except MvSkillError as exc:
+            raise JobError(exc.message, exc.code) from exc
 
     @app.post("/api/mv/storyboard/cancel")
     async def mv_storyboard_cancel() -> dict[str, Any]:

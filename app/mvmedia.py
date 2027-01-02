@@ -9,6 +9,7 @@ error envelope.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import shutil
 from pathlib import Path
@@ -16,6 +17,8 @@ from typing import Iterable
 
 from .mv import MvError
 from .util import run_capture
+
+log = logging.getLogger(__name__)
 
 FFMPEG_TIMEOUT_S = 300.0
 FFPROBE_TIMEOUT_S = 30.0
@@ -228,12 +231,52 @@ def concat_shots(
     output: str | Path,
     *,
     keep_audio: bool = False,
+    durations: list[float] | None = None,
+    overlaps: list[int] | None = None,
 ) -> Path:
-    """Concatenate shots, re-encoding video to guarantee identical parameters."""
+    """Concatenate shots, re-encoding video to guarantee identical parameters.
+
+    ``durations`` / ``overlaps`` describe automatic cross-dissolves: every shot
+    carries an extra tail of ``overlaps[i]`` frames, and the concatenator blends
+    that tail into the next shot, cutting at the shot's nominal end so the lyric
+    timeline never moves.  Without them (or when the filter chain fails) the
+    result is a plain hard-cut concat.
+    """
     if not shot_paths:
         raise MvError("没有可拼接的分镜", "MV_MERGE_NO_SHOTS")
     target = Path(output)
     target.parent.mkdir(parents=True, exist_ok=True)
+    if (
+        not keep_audio
+        and durations
+        and overlaps
+        and len(durations) == len(shot_paths)
+        and len(overlaps) == len(shot_paths) - 1
+        and any(int(item or 0) > 0 for item in overlaps)
+    ):
+        try:
+            return _concat_xfade(
+                ffmpeg,
+                [Path(item) for item in shot_paths],
+                target,
+                durations=[float(item or 0.0) for item in durations],
+                overlaps=[int(item or 0) for item in overlaps],
+            )
+        except MvError:
+            log.warning(
+                "cross-dissolve concat failed, falling back to hard cuts",
+                exc_info=True,
+            )
+    return _concat_hard(ffmpeg, shot_paths, target, keep_audio=keep_audio)
+
+
+def _concat_hard(
+    ffmpeg: str | Path,
+    shot_paths: list[str | Path],
+    target: Path,
+    *,
+    keep_audio: bool = False,
+) -> Path:
     list_path = target.parent / "concat.txt"
     write_concat_list(shot_paths, list_path)
     argv = [
@@ -266,6 +309,76 @@ def concat_shots(
     _run(ffmpeg, argv, timeout=max(180.0, FFMPEG_TIMEOUT_S + 30.0 * len(shot_paths)))
     if not target.is_file():
         raise MvError("分镜拼接失败：输出不存在", "MV_FFMPEG_FAILED", str(target))
+    return target
+
+
+def build_xfade_graph(
+    count: int,
+    durations: list[float],
+    overlaps: list[int],
+) -> str:
+    """Build the ``xfade``/``concat`` filter graph for automatic dissolves.
+
+    Every shot is normalised first; each cut either cross-dissolves (when the
+    outgoing shot has a tail) or plainly concatenates.  ``offset`` is the shot's
+    nominal end on the running timeline, so no shot's content shifts in time.
+    """
+    if count < 2:
+        raise MvError("分镜不足两镜，无法建立叠化链", "MV_MERGE_NO_SHOTS")
+    parts = [
+        f"[{index}:v]fps=24,format=yuv420p,setsar=1[v{index}]" for index in range(count)
+    ]
+    current = "v0"
+    for index in range(1, count):
+        overlap = int(overlaps[index - 1] or 0)
+        label = f"x{index}"
+        if overlap > 0:
+            offset = sum(durations[:index])
+            parts.append(
+                f"[{current}][v{index}]xfade=transition=fade:"
+                f"duration={overlap / 24.0:.6f}:offset={offset:.6f}[{label}]"
+            )
+        else:
+            parts.append(f"[{current}][v{index}]concat=n=2:v=1:a=0[{label}]")
+        current = label
+    return ";".join(parts) + f";[{current}]null[out]"
+
+
+def _concat_xfade(
+    ffmpeg: str | Path,
+    shot_paths: list[Path],
+    target: Path,
+    *,
+    durations: list[float],
+    overlaps: list[int],
+) -> Path:
+    graph = build_xfade_graph(len(shot_paths), durations, overlaps)
+    argv = ["-y", "-hide_banner", "-loglevel", "error"]
+    for path in shot_paths:
+        argv += ["-i", str(path)]
+    argv += [
+        "-filter_complex",
+        graph,
+        "-map",
+        "[out]",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "16",
+        "-pix_fmt",
+        "yuv420p",
+        "-r",
+        "24",
+        "-movflags",
+        "+faststart",
+        str(target),
+    ]
+    _run(ffmpeg, argv, timeout=max(240.0, FFMPEG_TIMEOUT_S + 40.0 * len(shot_paths)))
+    if not target.is_file():
+        raise MvError("分镜叠化拼接失败：输出不存在", "MV_FFMPEG_FAILED", str(target))
     return target
 
 

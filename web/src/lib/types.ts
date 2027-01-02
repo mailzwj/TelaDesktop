@@ -402,6 +402,8 @@ export interface AudioAsrRequest {
   language: string;
   outputFormat: "text" | "srt";
   title?: string;
+  /** Known lyrics; when set the job aligns them to the audio (always returns SRT). */
+  lyricsText?: string;
 }
 
 export interface AudioCloneRequest {
@@ -434,6 +436,8 @@ export interface AudioTrimRequest {
   sourcePath: string;
   startSec: number;
   endSec: number;
+  /** Keep the source sample rate / channels instead of 16 kHz mono (music). */
+  preserveQuality?: boolean;
 }
 
 export interface AudioTrimResult {
@@ -1775,6 +1779,8 @@ export interface MvInputs {
   style: string;
   lyrics: string;
   durationS: number;
+  /** Selected MV storyboard spec; empty = bundled guide only. */
+  skillId?: string;
 }
 
 export interface MvSelfLift {
@@ -1884,6 +1890,27 @@ export interface MvStoryboardRequest {
   singerName: string;
   style: string;
   lyrics: string;
+  skillId?: string;
+}
+
+export interface MvSkillSummary {
+  id: string;
+  title: string;
+  description?: string;
+  builtin: boolean;
+  sizeBytes: number;
+  updatedAt: number;
+}
+
+export interface MvSkill extends MvSkillSummary {
+  text: string;
+}
+
+export interface MvSkillRequest {
+  id?: string | null;
+  title: string;
+  description?: string;
+  text: string;
 }
 
 export interface MvSingerImageInfo {

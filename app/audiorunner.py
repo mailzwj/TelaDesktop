@@ -23,9 +23,12 @@ from typing import Any, Callable
 from . import paths
 from .audio import (
     AudioError,
+    align_srt_from_file,
+    build_align_argv,
     build_asr_argv,
     build_clone_argv,
     extract_audio,
+    lyric_lines,
     normalize_language,
     require_model,
     resolve_clone_model,
@@ -47,6 +50,8 @@ from .audio import (
     write_srt,
     CLONE_LANGUAGES,
     ASR_LANGUAGES,
+    MAX_LYRIC_CHARS,
+    MAX_LYRIC_LINES,
     VOXCPM2_FAMILY,
 )
 from .command import format_command_line
@@ -182,19 +187,46 @@ class AudioRunner:
         language: str = "auto",
         output_format: str = "text",
         title: str = "",
+        lyrics_text: str = "",
     ) -> dict[str, Any]:
         try:
             source = validate_source(source_path)
             lang = normalize_language(language, allowed=ASR_LANGUAGES)
+            lines = lyric_lines(lyrics_text)
+            aligning = bool(lines)
+            if not str(lyrics_text or "").strip():
+                lines = []
             fmt = str(output_format or "text").strip().lower()
             if fmt not in {"text", "srt"}:
                 raise AudioError("输出格式只能是纯文本或 SRT", "AUDIO_FORMAT_INVALID")
+            if aligning:
+                # Alignment always answers with per-line cue times, so SRT is the
+                # only meaningful output no matter what the caller asked for.
+                fmt = "srt"
             if not self._ffmpeg():
                 raise AudioError("需要 FFmpeg 来提取音频", "AUDIO_FFMPEG_MISSING")
             if not source_has_audio(self._ffprobe(), source):
                 raise AudioError("输入文件没有可用音轨", "AUDIO_NO_AUDIO", str(source))
             dep, models = self._preflight("asr")
-            if fmt == "srt":
+            if aligning:
+                require_model(models, "aligner")
+                if lang == "auto":
+                    raise AudioError(
+                        "歌词对齐需要选择对齐器支持的语言",
+                        "AUDIO_ALIGN_LANGUAGE_REQUIRED",
+                        "可选：" + ", ".join(sorted(ASR_LANGUAGES - {"auto"})),
+                    )
+                if len(lines) > MAX_LYRIC_LINES:
+                    raise AudioError(
+                        f"歌词行数过多（{len(lines)} 行，上限 {MAX_LYRIC_LINES}）",
+                        "AUDIO_LYRICS_TOO_LONG",
+                    )
+                if sum(len(line) for line in lines) > MAX_LYRIC_CHARS:
+                    raise AudioError(
+                        f"歌词字数过多（上限 {MAX_LYRIC_CHARS} 字）",
+                        "AUDIO_LYRICS_TOO_LONG",
+                    )
+            elif fmt == "srt":
                 require_model(models, "aligner")
                 if lang == "auto":
                     raise AudioError(
@@ -207,14 +239,22 @@ class AudioRunner:
                 spec={
                     "kind": ASR_KIND,
                     "mode": ASR_KIND,
+                    "task": "align" if aligning else "asr",
                     "sourcePath": str(source),
                     "language": lang,
                     "outputFormat": fmt,
+                    "lyricsText": "\n".join(lines) if aligning else "",
+                    "lyricsLines": len(lines) if aligning else 0,
                     "model": models["asr"].argument.as_posix(),
-                    "aligner": models["aligner"].argument.as_posix() if fmt == "srt" else "",
+                    "aligner": (
+                        models["aligner"].argument.as_posix()
+                        if aligning or fmt == "srt"
+                        else ""
+                    ),
                     "backend": str(dep.extra.get("backend") or "cpu").lower(),
                 },
-                title=title or f"语音识别 · {source.stem}",
+                title=title
+                or (f"歌词对齐 · {source.stem}" if aligning else f"语音识别 · {source.stem}"),
                 dep=dep,
                 models=models,
                 primary_name="transcript.txt" if fmt == "text" else "transcript.srt",
@@ -368,17 +408,34 @@ class AudioRunner:
         try:
             if kind == ASR_KIND:
                 aligner = Path(spec["aligner"]) if spec.get("aligner") else None
-                argv = build_asr_argv(
-                    exe=Path(dep.path),
-                    model_dir=Path(spec["model"]),
-                    aligner_dir=aligner,
-                    audio_path=work_dir / "source.wav",
-                    text_out=work_dir / "transcript.txt",
-                    words_out=work_dir / "words.json" if spec.get("outputFormat") == "srt" else None,
-                    language=str(spec.get("language") or "auto"),
-                    backend=str(spec.get("backend") or "cpu"),
-                    use_vad=False,
-                )
+                if str(spec.get("task") or "asr") == "align":
+                    if aligner is None:
+                        raise AudioError(
+                            "歌词对齐需要 Qwen3 ForcedAligner 模型",
+                            "AUDIO_ALIGNER_MISSING",
+                        )
+                    argv = build_align_argv(
+                        exe=Path(dep.path),
+                        aligner_dir=aligner,
+                        audio_path=work_dir / "source.wav",
+                        text=str(spec.get("lyricsText") or ""),
+                        text_out=work_dir / "transcript.txt",
+                        words_out=work_dir / "words.json",
+                        language=str(spec.get("language") or "zh"),
+                        backend=str(spec.get("backend") or "cpu"),
+                    )
+                else:
+                    argv = build_asr_argv(
+                        exe=Path(dep.path),
+                        model_dir=Path(spec["model"]),
+                        aligner_dir=aligner,
+                        audio_path=work_dir / "source.wav",
+                        text_out=work_dir / "transcript.txt",
+                        words_out=work_dir / "words.json" if spec.get("outputFormat") == "srt" else None,
+                        language=str(spec.get("language") or "auto"),
+                        backend=str(spec.get("backend") or "cpu"),
+                        use_vad=False,
+                    )
             else:
                 argv = build_clone_argv(
                     exe=Path(dep.path),
@@ -607,18 +664,28 @@ class AudioRunner:
             self.bus.publish("job.failed", {"jobId": job_id, "error": error, "exitCode": exit_code})
             return
 
+        align_mode = str(spec.get("task") or "asr") == "align"
         text_path = work_dir / "transcript.txt"
         if not text_path.is_file():
-            raise AudioError("audio.cpp 没有生成转写文本", "AUDIO_OUTPUT_MISSING")
+            if align_mode:
+                text_path.write_text(str(spec.get("lyricsText") or "") + "\n", encoding="utf-8")
+            else:
+                raise AudioError("audio.cpp 没有生成转写文本", "AUDIO_OUTPUT_MISSING")
         text = sanitize_asr_text(text_path.read_text(encoding="utf-8-sig", errors="replace"))
+        if not text:
+            text = str(spec.get("lyricsText") or "")
         if not text:
             raise AudioError("转写结果为空", "AUDIO_OUTPUT_EMPTY")
         text_path.write_text(text + "\n", encoding="utf-8")
 
         files: list[tuple[str, Path]] = [("source.wav", work_dir / "source.wav"), ("transcript.txt", text_path)]
+        align_exact = True
         if spec.get("outputFormat") == "srt":
             words_path = work_dir / "words.json"
-            srt = srt_from_words_file(words_path)
+            if align_mode:
+                srt, align_exact = align_srt_from_file(words_path, str(spec.get("lyricsText") or text))
+            else:
+                srt = srt_from_words_file(words_path)
             srt_path = work_dir / "transcript.srt"
             write_srt(srt_path, srt)
             files.append(("transcript.srt", srt_path))
@@ -627,9 +694,12 @@ class AudioRunner:
             "kind": ASR_KIND,
             "createdAt": now_iso(),
             "source": str(source),
+            "task": "align" if align_mode else "asr",
             "language": spec.get("language") or "auto",
             "outputFormat": spec.get("outputFormat") or "text",
-            "model": spec.get("model"),
+            "lyricsLines": spec.get("lyricsLines") or 0,
+            "alignExact": align_exact if align_mode else None,
+            "model": None if align_mode else spec.get("model"),
             "aligner": spec.get("aligner") or "",
             "backend": spec.get("backend") or "cpu",
         }

@@ -164,3 +164,90 @@ def test_probe_duration_parses_json(tmp_path: Path, fake_ffmpeg: Path, monkeypat
         ),
     )
     assert mvmedia.probe_duration(fake_ffmpeg, fake_ffmpeg) == 227.53
+
+
+def test_build_xfade_graph_offsets_are_nominal_shot_ends() -> None:
+    graph = mvmedia.build_xfade_graph(3, [5.0, 3.5, 6.0], [12, 12])
+    assert "xfade=transition=fade:duration=0.500000:offset=5.000000[x1]" in graph
+    assert "xfade=transition=fade:duration=0.500000:offset=8.500000[x2]" in graph
+    assert "[x2]null[out]" in graph
+
+
+def test_build_xfade_graph_uses_concat_for_zero_overlap() -> None:
+    graph = mvmedia.build_xfade_graph(3, [5.0, 3.5, 6.0], [12, 0])
+    assert "xfade" in graph
+    assert "[x1][v2]concat=n=2:v=1:a=0[x2]" in graph
+
+
+def test_concat_shots_prefers_xfade_when_overlaps_present(
+    tmp_path: Path, fake_ffmpeg: Path, monkeypatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv, *, timeout=30.0, env=None, cwd=None):
+        calls.append(list(argv))
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    monkeypatch.setattr(mvmedia, "run_capture", fake_run)
+    shots = []
+    for name in ("a.mp4", "b.mp4"):
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        shots.append(path)
+    out = tmp_path / "final.mp4"
+    mvmedia.concat_shots(
+        fake_ffmpeg, shots, out, durations=[5.0, 5.0], overlaps=[12]
+    )
+    argv = calls[0]
+    assert "-filter_complex" in argv
+    assert "xfade" in argv[argv.index("-filter_complex") + 1]
+    assert (tmp_path / "concat.txt").exists() is False
+
+
+def test_concat_shots_hard_cuts_when_no_overlap(
+    tmp_path: Path, fake_ffmpeg: Path, monkeypatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv, *, timeout=30.0, env=None, cwd=None):
+        calls.append(list(argv))
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    monkeypatch.setattr(mvmedia, "run_capture", fake_run)
+    shots = []
+    for name in ("a.mp4", "b.mp4"):
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        shots.append(path)
+    mvmedia.concat_shots(
+        fake_ffmpeg, shots, tmp_path / "final.mp4", durations=[5.0, 5.0], overlaps=[0]
+    )
+    assert "-f" in calls[0] and "concat" in calls[0]
+
+
+def test_concat_shots_falls_back_to_hard_cut_when_xfade_fails(
+    tmp_path: Path, fake_ffmpeg: Path, monkeypatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(argv, *, timeout=30.0, env=None, cwd=None):
+        calls.append(list(argv))
+        if "-filter_complex" in argv:
+            return 1, "boom"
+        Path(argv[-1]).write_bytes(b"mp4")
+        return 0, ""
+
+    monkeypatch.setattr(mvmedia, "run_capture", fake_run)
+    shots = []
+    for name in ("a.mp4", "b.mp4"):
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        shots.append(path)
+    out = mvmedia.concat_shots(
+        fake_ffmpeg, shots, tmp_path / "final.mp4", durations=[5.0, 5.0], overlaps=[12]
+    )
+    assert len(calls) == 2
+    assert out.is_file()
+    assert "-f" in calls[1] and "concat" in calls[1]

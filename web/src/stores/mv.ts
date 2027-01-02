@@ -133,6 +133,7 @@ export const useMvStore = create<MvState>((set, get) => ({
         singerName: inputs.singerName.trim() || "网络歌手",
         style: inputs.style,
         lyrics: inputs.lyrics,
+        skillId: inputs.skillId || "",
       });
       // If the user is sitting on the recent list, leave them there; the home
       // card then offers “继续编辑” for this draft. Anywhere else the finished

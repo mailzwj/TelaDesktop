@@ -193,6 +193,11 @@ def h3_skill_dir() -> Path:
     return app_dir() / "resources" / "skills" / "h3-prompt-writing"
 
 
+def mv_user_skills_dir() -> Path:
+    """User-authored MV storyboard specs (editable, under the data root)."""
+    return config_dir() / "mvskills"
+
+
 def mv_skill_dir() -> Path:
     """Bundled ``h3-mv-spec-v2`` skill (read-only)."""
     bundled = resource_root() / "resources" / "skills" / "h3-mv-spec-v2"

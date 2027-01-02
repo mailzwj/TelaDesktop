@@ -263,6 +263,30 @@ def test_trim_builds_ffmpeg_slice_and_writes_wav(tmp_path: Path, monkeypatch: py
     assert "pcm_s16le" in argv
 
 
+def test_trim_audio_preserve_quality_keeps_source_rate_and_channels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MV reuses a trimmed song as its soundtrack: no 16 kHz mono downmix."""
+    source = tmp_path / "song.mp3"
+    source.write_bytes(b"ID3")
+    destination = tmp_path / "out.wav"
+    captured: dict[str, Any] = {}
+
+    def fake_run_capture(argv: list[str], timeout: float = 600.0) -> tuple[int, str]:
+        captured["argv"] = argv
+        destination.write_bytes(b"PCM")
+        return 0, ""
+
+    monkeypatch.setattr(audio, "run_capture", fake_run_capture)
+
+    audio.trim_audio("ffmpeg", source, destination, 12.0, 48.5, preserve=True)
+    argv = captured["argv"]
+    assert argv[argv.index("-ss") + 1] == "12.000"
+    assert argv[argv.index("-to") + 1] == "48.500"
+    assert "-ar" not in argv and "-ac" not in argv
+    assert "pcm_s16le" in argv
+
+
 def test_trim_video_builds_h264_mp4_and_writes_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"\x00\x00\x00 ftypmp42")
@@ -867,6 +891,62 @@ def test_srt_from_words_file(tmp_path: Path) -> None:
     assert "00:00:00,000" in srt
 
 
+def test_build_align_argv_uses_aligner_family(tmp_path: Path) -> None:
+    argv = audio.build_align_argv(
+        exe=Path("audiocpp_cli.exe"),
+        aligner_dir=tmp_path / "Qwen3-ForcedAligner-0.6B-GGUF",
+        audio_path=tmp_path / "source.wav",
+        text="春眠不觉晓",
+        text_out=tmp_path / "transcript.txt",
+        words_out=tmp_path / "words.json",
+        language="zh",
+        backend="CUDA",
+    )
+    assert argv[argv.index("--task") + 1] == "align"
+    assert argv[argv.index("--family") + 1] == "qwen3_forced_aligner"
+    assert argv[argv.index("--model") + 1] == str(tmp_path / "Qwen3-ForcedAligner-0.6B-GGUF")
+    assert argv[argv.index("--language") + 1] == "zh"
+    assert argv[argv.index("--backend") + 1] == "cuda"
+    assert argv[argv.index("--text") + 1] == "春眠不觉晓"
+
+
+def test_build_align_argv_requires_language(tmp_path: Path) -> None:
+    with pytest.raises(audio.AudioError) as exc:
+        audio.build_align_argv(
+            exe=Path("audiocpp_cli.exe"),
+            aligner_dir=tmp_path / "aligner",
+            audio_path=tmp_path / "source.wav",
+            text="hi",
+            text_out=tmp_path / "transcript.txt",
+            words_out=tmp_path / "words.json",
+            language="auto",
+            backend="cpu",
+        )
+    assert exc.value.code == "AUDIO_ALIGN_LANGUAGE_REQUIRED"
+
+
+def test_lyric_lines_drops_timeline_scaffolding() -> None:
+    pasted = "1\n00:00:01,000 --> 00:00:03,000\n春眠不觉晓\n\n2\n[00:03.500] 处处闻啼鸟\n"
+    assert audio.lyric_lines(pasted) == ["春眠不觉晓", "处处闻啼鸟"]
+
+
+def test_align_srt_maps_each_line_exactly() -> None:
+    words = [audio.Word(char, index * 0.5, index * 0.5 + 0.45) for index, char in enumerate("春眠不觉晓处处闻啼鸟")]
+    srt, exact = audio.align_srt("春眠不觉晓\n处处闻啼鸟", words)
+    assert exact is True
+    assert srt.count("-->") == 2
+    assert "春眠不觉晓" in srt and "处处闻啼鸟" in srt
+    assert "00:00:00,000 --> 00:00:02,450" in srt
+
+
+def test_align_srt_spreads_lines_when_token_count_differs() -> None:
+    words = [audio.Word("春", 0.0, 0.5), audio.Word("眠", 0.5, 1.0), audio.Word("鸟", 4.0, 4.5)]
+    srt, exact = audio.align_srt("春眠不觉晓\n处处闻啼鸟", words)
+    assert exact is False
+    assert srt.count("-->") == 2
+    assert srt.index("春眠不觉晓") < srt.index("处处闻啼鸟")
+
+
 class _FakeDependency:
     state = "ok"
     installed = True
@@ -961,6 +1041,53 @@ def test_runner_asr_srt_job_requires_language(tmp_path: Path, monkeypatch) -> No
     with pytest.raises(JobError) as exc:
         runner.submit_asr(str(source), language="auto", output_format="srt")
     assert exc.value.code == "AUDIO_SRT_LANGUAGE_REQUIRED"
+
+
+def test_runner_align_job_requires_language(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "song.wav"
+    source.write_bytes(b"RIFF")
+    runner, _store = _runner(tmp_path, monkeypatch, kind=ASR_KIND)
+    with pytest.raises(JobError) as exc:
+        runner.submit_asr(
+            str(source),
+            language="auto",
+            output_format="text",
+            lyrics_text="春眠不觉晓",
+        )
+    assert exc.value.code == "AUDIO_ALIGN_LANGUAGE_REQUIRED"
+
+
+def test_runner_align_job_writes_per_line_srt(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "song.wav"
+    source.write_bytes(b"RIFF")
+    runner, store = _runner(tmp_path, monkeypatch, kind=ASR_KIND)
+
+    def fake_popen(argv, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        rows = [
+            {"word": char, "start_sample": index * 16000, "end_sample": (index + 1) * 16000}
+            for index, char in enumerate("春眠不觉晓处处闻啼鸟")
+        ]
+        (cwd / "words.json").write_text(json.dumps(rows), encoding="utf-8")
+        return _FakeProcess(cwd, ASR_KIND)
+
+    monkeypatch.setattr(audiorunner.subprocess, "Popen", fake_popen)
+    job = runner.submit_asr(
+        str(source),
+        language="zh",
+        output_format="text",
+        lyrics_text="春眠不觉晓\n处处闻啼鸟",
+    )
+    finished = _wait(store, job["id"])
+    assert finished["status"] == "succeeded", finished.get("error")
+    out_dir = Path(finished["outputPath"]).parent
+    srt = (out_dir / "transcript.srt").read_text(encoding="utf-8-sig")
+    assert srt.count("-->") == 2
+    assert "春眠不觉晓" in srt and "处处闻啼鸟" in srt
+    meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["task"] == "align"
+    assert meta["lyricsLines"] == 2
+    assert meta["alignExact"] is True
 
 
 def test_runner_clone_job_writes_wav(tmp_path: Path, monkeypatch) -> None:
